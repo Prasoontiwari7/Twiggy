@@ -100,6 +100,9 @@ async function connectWithRetry(uri: string): Promise<void> {
 
 function start(): void {
   const port = config.port();
+  if (config.llmProvider() !== "mock" && !config.llmApiKey()) {
+    console.warn("[llm] LLM_API_KEY is not set; Genie requests will return 503 llm_not_configured");
+  }
   const server = app.listen(port, "0.0.0.0", () => {
     console.log(`[http] Twiggy Genie listening on 0.0.0.0:${port}`);
   });

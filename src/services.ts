@@ -313,6 +313,13 @@ export interface SearchResult {
   appliedCity: string | null;
 }
 
+export async function listCities(): Promise<string[]> {
+  const cities = await Restaurant.distinct("city");
+  return cities
+    .filter((city): city is string => typeof city === "string" && city.trim().length > 0)
+    .sort((a, b) => a.localeCompare(b));
+}
+
 export async function searchRestaurants(userId: string, f: SearchFilters): Promise<SearchResult> {
   const user = await getUser(userId);
   const profile = toPublicUser(user).profile;

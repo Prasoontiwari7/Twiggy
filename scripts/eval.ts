@@ -12,7 +12,7 @@
  *
  * Reproducibility: temperature 0 (plus seed 42 on Groq) and one fresh user per intent.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { config } from "../src/config";
@@ -236,10 +236,15 @@ async function main() {
   const requestedFile = arg("out");
   const file = path.resolve(requestedFile ?? defaultFile);
   const normalizeFile = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
-  if (llm.provider === "mock" && normalizeFile(file) === normalizeFile(realResultsFile)) {
-    throw new Error("Mock evaluations cannot overwrite evals/results.json.");
-  }
   mkdirSync(path.dirname(file), { recursive: true });
+  if (llm.provider === "mock") {
+    const realOutputFile = existsSync(file)
+      ? realpathSync(file)
+      : path.join(realpathSync(path.dirname(file)), path.basename(file));
+    if (normalizeFile(realOutputFile) === normalizeFile(realpathSync(realResultsFile))) {
+      throw new Error("Mock evaluations cannot overwrite evals/results.json.");
+    }
+  }
   writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`);
 
   const v = summary.constraintViolations;

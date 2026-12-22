@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Restaurant } from "../src/db";
 import { createApp } from "../src/index";
 import { resetData, seedFixture, startTestDb, stopTestDb } from "./helpers";
 
@@ -76,6 +77,17 @@ describe("eval token", () => {
 });
 
 describe("auth and validation", () => {
+  it("lists distinct cities alphabetically and requires authentication", async () => {
+    await Restaurant.updateOne({ externalId: "T-R1" }, { $set: { city: "Pune" } });
+    await Restaurant.updateOne({ externalId: "T-R2" }, { $set: { city: "Chennai" } });
+
+    expect((await api("/api/cities")).status).toBe(401);
+
+    const response = await api("/api/cities", { token: await evalToken() });
+    expect(response.status).toBe(200);
+    expect(response.json).toEqual({ cities: ["Chennai", "Pune"] });
+  });
+
   it("signs up, logs in, and rejects bad input with 400 (never 500)", async () => {
     const bad = await api("/api/auth/signup", { body: { email: "nope", password: "short", name: "" } });
     expect(bad.status).toBe(400);

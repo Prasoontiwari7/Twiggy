@@ -55,6 +55,13 @@ router.post(
 router.use(requireAuth);
 
 router.get(
+  "/cities",
+  asyncHandler(async (_req, res) => {
+    res.json({ cities: await services.listCities() });
+  }),
+);
+
+router.get(
   "/me",
   asyncHandler(async (req, res) => {
     res.json({ user: await services.getMe(uid(req)) });

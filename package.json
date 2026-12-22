@@ -1,0 +1,38 @@
+{
+  "name": "twiggy-genie-backend",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "seed": "tsx scripts/seed.ts",
+    "eval": "tsx scripts/eval.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.8",
+    "cors": "^2.8.6",
+    "dotenv": "^17.3.1",
+    "express": "^4.22.3",
+    "mongoose": "^9.13.6",
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "mongodb-memory-server": "^12.1.0",
+    "next": "^16.4.6",
+    "tsx": "^4.23.16",
+    "vitest": "^5.1.2"
+  },
+  "version": "1.0.0",
+  "description": "Twiggy Genie food-ordering backend: REST, MCP and Genie chat",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20"
+  }
+}

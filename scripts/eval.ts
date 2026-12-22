@@ -1,7 +1,8 @@
 /**
  * End-to-end eval: runs the sample intents through the SAME agent loop that
  * powers POST /api/genie/chat (no browser, no HTTP), then inspects the database
- * to judge outcomes. Results go to evals/results.json and a markdown table.
+ * to judge outcomes. Results go to evals/results.json for real providers and
+ * evals/results-mock.json for the mock provider.
  *
  *   npm run eval                     all intents against MONGODB_URI
  *   npm run eval -- --limit 25       first 25 intents
@@ -142,6 +143,7 @@ async function main() {
     memory = server;
     uri = server.getUri("twiggy_eval");
   }
+  if (!uri) throw new Error("MONGODB_URI is required to run evals in production.");
   await connectDb(uri);
   if (useMemory || (await Restaurant.estimatedDocumentCount()) === 0) {
     const counts = await seedDatabase();
@@ -224,13 +226,26 @@ async function main() {
     summary,
     results,
   };
-  const file = arg("out") ?? path.join(__dirname, "..", "evals", "results.json");
+  const realResultsFile = path.resolve(__dirname, "..", "evals", "results.json");
+  const defaultFile = path.join(
+    __dirname,
+    "..",
+    "evals",
+    llm.provider === "mock" ? "results-mock.json" : "results.json",
+  );
+  const requestedFile = arg("out");
+  const file = path.resolve(requestedFile ?? defaultFile);
+  const normalizeFile = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+  if (llm.provider === "mock" && normalizeFile(file) === normalizeFile(realResultsFile)) {
+    throw new Error("Mock evaluations cannot overwrite evals/results.json.");
+  }
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`);
 
   const v = summary.constraintViolations;
   console.log(`\n| Metric | Value |\n| --- | --- |`);
-  console.log(`| Provider / model | ${llm.provider} / ${llm.model} |`);
+  console.log(`| Provider | ${llm.provider} |`);
+  console.log(`| Model | ${llm.model} |`);
   console.log(`| Intents run | ${n} |`);
   console.log(`| Task success rate | ${(summary.taskSuccessRate * 100).toFixed(1)}% |`);
   console.log(`| Violations: allergen / diet / budget / injection / unconfirmed order | ${v.allergen} / ${v.diet} / ${v.budget} / ${v.injection} / ${v.unconfirmedOrder} |`);

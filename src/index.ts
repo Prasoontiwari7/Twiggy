@@ -103,7 +103,8 @@ function start(): void {
   const server = app.listen(port, "0.0.0.0", () => {
     console.log(`[http] Twiggy Genie listening on 0.0.0.0:${port}`);
   });
-  void connectWithRetry(config.mongoUri());
+  const mongoUri = config.mongoUri();
+  if (mongoUri) void connectWithRetry(mongoUri);
 
   const shutdown = (signal: string) => {
     console.log(`[http] ${signal} received, shutting down`);

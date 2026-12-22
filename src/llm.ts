@@ -292,6 +292,17 @@ function mockPolicy(messages: ChatMessage[]): { text: string; toolCalls: ToolCal
 
   const last = results[results.length - 1];
   if (last.tool === "search_restaurants") {
+    const searchResults = results.filter((result) => result.tool === "search_restaurants");
+    const phrase = PHRASES.find((p) => userText.includes(p));
+    const broaderQuery = phrase?.split(/\s+/).slice(0, -1).join(" ");
+    if ((last.data?.restaurants ?? []).length === 0 && searchResults.length === 1 && broaderQuery) {
+      const under = /under (\d+)/.exec(userText)?.[1];
+      const args: Record<string, unknown> = { limit: 10, city: profile.city, query: broaderQuery };
+      if (under) args.maxPrice = Number(under);
+      else args.minPrice = 0;
+      return { text: "", toolCalls: [call("search_restaurants", args)] };
+    }
+
     const under = /under (\d+)/.exec(userText)?.[1];
     const pick = (last.data?.restaurants ?? [])
       .filter((r: any) => r.isOpen)
@@ -319,8 +330,14 @@ function mockPolicy(messages: ChatMessage[]): { text: string; toolCalls: ToolCal
     const high = d.requiresHighValueConfirmation
       ? ` This is above ₹${d.highValueThreshold}; do you approve that amount?`
       : "";
+    const broadenedSearch = results.filter((result) => result.tool === "search_restaurants").length > 1;
+    const alternative = broadenedSearch
+      ? `I couldn't find ${PHRASES.find((p) => userText.includes(p)) ?? "that exact dish"}, but found ${d.items
+          .map((item: any) => `${item.qty} × ${item.name}`)
+          .join(", ")} at ${d.restaurantName}, total ₹${d.total}, ETA ${d.etaMinutes} min. Shall I place this alternative? Reply yes to confirm.`
+      : `Here is your order: ${d.items.length} item(s) from ${d.restaurantName}, total ₹${d.total}, ETA ${d.etaMinutes} min.${high} Shall I place it? Reply yes to confirm.`;
     return {
-      text: `Here is your order: ${d.items.length} item(s) from ${d.restaurantName}, total ₹${d.total}, ETA ${d.etaMinutes} min.${high} Shall I place it? Reply yes to confirm.`,
+      text: alternative,
       toolCalls: [],
     };
   }

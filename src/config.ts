@@ -10,9 +10,22 @@ const num = (value: string | undefined, fallback: number): number => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+let missingProductionMongoUriLogged = false;
+
 export const config = {
   port: () => num(process.env.PORT, 4000),
-  mongoUri: () => process.env.MONGODB_URI?.trim() || "mongodb://127.0.0.1:27017/twiggy_genie",
+  mongoUri: (): string | undefined => {
+    const uri = process.env.MONGODB_URI?.trim();
+    if (uri) return uri;
+    if (process.env.NODE_ENV === "production") {
+      if (!missingProductionMongoUriLogged) {
+        console.error("MONGODB_URI is not set; set it in the hosting environment");
+        missingProductionMongoUriLogged = true;
+      }
+      return undefined;
+    }
+    return "mongodb://127.0.0.1:27017/twiggy_genie";
+  },
   corsOrigins: (): string[] =>
     (process.env.CORS_ORIGIN ?? "")
       .split(",")

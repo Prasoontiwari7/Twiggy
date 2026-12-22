@@ -132,7 +132,9 @@ export async function seedDatabase(): Promise<{ restaurants: number; dishes: num
 }
 
 async function main() {
-  await connectDb(config.mongoUri());
+  const uri = config.mongoUri();
+  if (!uri) throw new Error("MONGODB_URI is not set; cannot seed the database.");
+  await connectDb(uri);
   const counts = await seedDatabase();
   console.log(`Seeded ${counts.restaurants} restaurants and ${counts.dishes} dishes.`);
   await disconnectDb();

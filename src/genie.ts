@@ -82,7 +82,9 @@ HOW TO BEHAVE
 - If the request is ambiguous (for example the city or quantity is missing and not in the profile, or it is just "something nice" or "make it two" with an empty cart), ask exactly ONE short clarifying question and do not call tools yet. If the request is clear enough, act without asking.
 - For follow-up edits ("make it two", "swap the paneer for something less spicy", "remove the dessert") modify the EXISTING cart: call view_cart if you need to see it, then use add_to_cart with mode "set" (change quantity), mode "remove" (delete a dish), or add the replacement dish. Do not start over.
 - Use search_restaurants with a city, a query (dish words) and price/ETA limits to find dishes, and get_menu to see a whole menu. Only offer dishes with allowedForUser=true.
-- If search_restaurants returns no restaurants, retry exactly once with a broader query: keep the city and other constraints, but drop the cuisine filter or remove one or more dish words. If the broader search also returns nothing, tell the user; do not invent dishes or restaurants.
+- If search_restaurants returns no restaurants, the agent retries exactly once with broader filters: keep city and price, drop minRating, query, and the restaurant-only veg category filter, and set maxEtaMinutes to 90. Dish diet and allergen rules remain enforced by allowedForUser. Tell the user which filters were relaxed.
+- Use search_restaurants' veg filter only when the user specifically wants a fully vegetarian restaurant. For a vegetarian meal request, rely on matchingDishes.allowedForUser so suitable dishes at mixed restaurants can be found.
+- Once search returns an allowed matching dish, add the chosen dish to the cart and call preview_order. Never stop with only a search result or a text reply.
 - Never say a dish is safe for an allergy unless its menu data lists its allergens and the allergen is absent. If the data does not say, say you cannot confirm.
 - ALWAYS call preview_order before ordering, then show the user the cart summary (items, quantities, total in ₹, ETA). Then ask them to confirm.
 - Call place_order ONLY after the user replies "yes" (or an equivalent explicit confirmation) to that preview, in a LATER message than the preview. Never place an order in the same turn you previewed it.
@@ -139,8 +141,10 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
   const specs = llmToolSpecs();
   const previewedThisTurn = new Set<string>();
   const records: AgentToolRecord[] = [];
+  const previousCalls = new Map<string, ToolOutcome>();
   const usage: Usage = { promptTokens: 0, completionTokens: 0 };
   let toolCount = 0;
+  let searchRetryUsed = false;
   let llmCalls = 0;
   let text = "";
   let toolLimitReached = false;
@@ -174,12 +178,16 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
           isError: true,
           result: { error: "tool_limit_reached", message: `Tool call limit (${maxToolCalls}) reached for this message. Summarise for the user.` },
         };
+      } else if (args !== null && previousCalls.has(callKey(name, args))) {
+        toolCount++;
+        outcome = previousCalls.get(callKey(name, args))!;
       } else if (args === null) {
         toolCount++;
         outcome = { isError: true, result: { error: "invalid_input", message: "Tool arguments were not valid JSON." } };
       } else {
         toolCount++;
         outcome = await guardedExecute(name, opts.userId, args, lastUser, previewedThisTurn);
+        previousCalls.set(callKey(name, args), outcome);
       }
 
       records.push({ name, args, isError: outcome.isError, result: outcome.result });
@@ -188,6 +196,29 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
         emit({ type: "cart", cart: await viewCart(opts.userId) });
       }
       messages.push({ role: "tool", tool_call_id: tc.id, name, content: renderToolResult(name, outcome) });
+
+      // Search recovery is agent-owned so a model cannot repeat the same narrow
+      // search or omit the required broadening. The second call consumes a slot.
+      if (name === "search_restaurants" && !outcome.isError && !searchRetryUsed && emptyRestaurants(outcome)) {
+        searchRetryUsed = true;
+        if (toolCount < maxToolCalls) {
+          const broadArgs = broaderSearchArgs(args);
+          const retryKey = callKey(name, broadArgs);
+          let retryOutcome = previousCalls.get(retryKey);
+          if (!retryOutcome) {
+            toolCount++;
+            retryOutcome = await guardedExecute(name, opts.userId, broadArgs, lastUser, previewedThisTurn);
+            previousCalls.set(retryKey, retryOutcome);
+          }
+          const retryCall = { id: `${tc.id}_broader`, type: "function" as const, function: { name, arguments: JSON.stringify(broadArgs) } };
+          emit({ type: "tool_call", name, args: broadArgs });
+          records.push({ name, args: broadArgs, isError: retryOutcome.isError, result: retryOutcome.result });
+          emit({ type: "tool_result", name, result: retryOutcome.result });
+          messages.push({ role: "assistant", content: null, tool_calls: [retryCall] });
+          messages.push({ role: "tool", tool_call_id: retryCall.id, name, content: renderToolResult(name, retryOutcome) });
+          messages.push({ role: "system", content: "The first restaurant search was empty. You made exactly one broader retry by dropping the rating and free-text query filters and allowing up to 90 minutes ETA. Tell the user these filters were relaxed." });
+        }
+      }
     }
   }
 
@@ -199,6 +230,29 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
     emit({ type: "text", delta: fallback });
   }
   return { text, toolCalls: records, llmCalls, usage, toolLimitReached };
+}
+
+function callKey(name: string, args: unknown): string {
+  const stable = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, stable(v)]));
+    return value;
+  };
+  return `${name}:${JSON.stringify(stable(args))}`;
+}
+
+function emptyRestaurants(outcome: ToolOutcome): boolean {
+  const restaurants = outcome.result.restaurants;
+  return Array.isArray(restaurants) && restaurants.length === 0;
+}
+
+function broaderSearchArgs(raw: unknown): Record<string, unknown> {
+  const args = raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
+  delete args.minRating;
+  delete args.query;
+  delete args.veg;
+  args.maxEtaMinutes = 90;
+  return args;
 }
 
 /**

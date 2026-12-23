@@ -1,6 +1,17 @@
 "use client";
 import {useEffect,useState,useCallback} from "react";
 import {api,message} from "../lib/api";
+export function useCities() {
+ const [cities,setCities]=useState<string[]>([]),[error,setError]=useState(""),[loading,setLoading]=useState(true);
+ const reload=useCallback(async()=>{
+  setLoading(true);setError("");
+  try{const result=await api<{cities:string[]}>("/api/cities");setCities(result.cities)}
+  catch(e){setError(message(e))}
+  finally{setLoading(false)}
+ },[]);
+ useEffect(()=>{void reload()},[reload]);
+ return {cities,citiesError:error,citiesLoading:loading,reload};
+}
 export function useResource<T>(path:string|null) {
  const [data,setData]=useState<T|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(!!path);
  const reload=useCallback(async()=>{if(!path)return;setLoading(true);setError("");try{setData(await api<T>(path))}catch(e){setError(message(e))}finally{setLoading(false)}},[path]);

@@ -41,6 +41,11 @@ import {
 export const MAX_QTY_PER_LINE = 20;
 export const CONFIRMATION_TTL_MS = 10 * 60 * 1000;
 const DESCRIPTION_LIMIT = 300;
+const normalizeCity = (city: string | undefined): string | undefined => {
+  const value = city?.trim();
+  if (!value) return undefined;
+  return value.toLowerCase() === "bangalore" ? "Bengaluru" : value;
+};
 
 /* ----------------------------- Input schemas ---------------------------- */
 
@@ -324,7 +329,7 @@ export async function searchRestaurants(userId: string, f: SearchFilters): Promi
   const user = await getUser(userId);
   const profile = toPublicUser(user).profile;
   const limit = Math.min(Math.max(Math.trunc(f.limit ?? 20), 1), 50);
-  const city = f.city?.trim() || profile.city || null;
+  const city = normalizeCity(f.city) || normalizeCity(profile.city) || null;
 
   const filter: Record<string, unknown> = {};
   if (city) filter.city = new RegExp(`^${escapeRegex(city)}$`, "i");

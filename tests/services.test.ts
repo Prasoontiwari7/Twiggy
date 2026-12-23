@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Confirmation, Order, Restaurant } from "../src/db";
 import { AppError } from "../src/errors";
 import * as services from "../src/services";
+import { seedDatabase } from "../scripts/seed";
 import { makeUser, resetData, seedFixture, startTestDb, stopTestDb } from "./helpers";
 
 beforeAll(startTestDb);
@@ -92,6 +93,33 @@ describe("search", () => {
     const dish = res.restaurants[0].matchingDishes[0];
     expect(dish.id).toBe("T-D-PANEER");
     expect(dish.allowedForUser).toBe(false);
+  });
+
+  it("maps Bangalore searches to the Bengaluru catalog city", async () => {
+    const u = await makeUser();
+    const res = await services.searchRestaurants(u.id, { city: "Bangalore", query: "paneer" });
+    expect(res.appliedCity).toBe("Bengaluru");
+    expect(res.restaurants.map((restaurant) => restaurant.id)).toContain("T-R1");
+    expect(res.restaurants[0].matchingDishes.map((dish) => dish.id)).toContain("T-D-PANEER");
+  });
+
+  it("finds safe rice dishes for Bangalore in the seeded catalog", async () => {
+    await resetData();
+    await seedDatabase();
+    const u = await makeUser({ diet: "veg", allergens: ["peanut"], city: "Bangalore", budget: 350 });
+    const res = await services.searchRestaurants(u.id, {
+      city: "Bangalore",
+      query: "rice",
+      maxPrice: 350,
+      maxEtaMinutes: 60,
+    });
+    const matchingDishes = res.restaurants.flatMap((restaurant) => restaurant.matchingDishes);
+    const safeRiceDishes = matchingDishes.filter(
+      (dish) => dish.allowedForUser && !dish.allergens.includes("peanut"),
+    );
+    expect(res.appliedCity).toBe("Bengaluru");
+    expect(safeRiceDishes.length).toBeGreaterThan(0);
+    expect(safeRiceDishes.every((dish) => dish.price <= 350)).toBe(true);
   });
 });
 

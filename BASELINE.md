@@ -1,34 +1,23 @@
-# Twiggy Genie golden path baseline
+# Twiggy Genie golden-path baseline
 
-Browser testing was performed on the running frontend at `http://localhost:3000`.
-No application code was changed. The backend was not started because it was not
-listening on port 4000 and its configured database target could not be verified
-as a local database; no database writes were attempted.
+Test requested on 2026-12-23. Setup was treated as verified per the request and was not rechecked.
 
-## Setup check (before browser testing)
+**Run blocked:** The integrated browser showed existing Twiggy tabs, but connecting to each page failed with `browserType.connectOverCDP: Timeout 30000ms exceeded`. A new page attempt also failed to load. No golden-path interaction was performed; therefore, no browser-console lines or application outcomes could be observed.
 
-| Check | Status | Observation |
-| --- | --- | --- |
-| Backend health | FAIL | No listener on port 4000; `GET /health` could not return `db: connected`. |
-| City list | FAIL | Authenticated `GET /api/cities` could not connect to port 4000, so the six-city response could not be confirmed. |
-| Frontend and API URL | OK | Frontend returned HTTP 200 on port 3000. `frontend/.env.local` API URL: set. |
-| Backend environment | OK | `MONGODB_URI`: set. `LLM_API_KEY`: set. Values not displayed. |
-
-## Golden path
-
-| Step | Result | Observation | First red browser-console line |
+| Step | Result | What I saw | First red console line |
 | --- | --- | --- | --- |
-| 1. Sign up | FAIL | Submitted a new unique account with a name and password longer than 8 characters. Signup failed; the page showed “The food service is unreachable. Please try again.” Header remained “Log in”, not “Sign out”. | `Failed to load resource: net::ERR_CONNECTION_REFUSED` (POST `/api/auth/signup`). |
-| 2. Profile | FAIL | Profile could not load and displayed “The food service is unreachable. Please try again.” Preferences could not be saved or reloaded. Code inspection also shows the city control is a text input, not a dropdown. | `Failed to load resource: net::ERR_CONNECTION_REFUSED` (GET `/api/me`). |
-| 3. Search | FAIL | Discover loaded, but displayed 0 restaurants and “The food service is unreachable. Please try again.” No Bengaluru restaurant cards, ETAs, or open/closed status appeared. | `Failed to load resource: net::ERR_CONNECTION_REFUSED` (GET `/api/me`, before GET `/api/restaurants`). |
-| 4. Restaurant menu | NOT RUN | No restaurant results were available to open. | — |
-| 5. Add allowed dish and reload cart | NOT RUN | No restaurant/menu could be loaded and no authenticated cart was available. | — |
-| 6. Genie preview | FAIL | Sent exactly “order a veg dinner under 350 in Bengaluru”. The request failed; the page showed “The food service is unreachable. Please try again.” No streamed reply, tool activity row, or preview appeared. | `Failed to load resource: net::ERR_CONNECTION_REFUSED` (GET `/api/cart` on opening Genie; POST `/api/genie/chat` also failed). |
-| 7. Check orders before confirmation | NOT RUN | Signup did not produce a token, and the backend was unavailable; could not check orders for the same user. | — |
-| 8. Confirm and place order | NOT RUN | No preview or confirmation button was produced. | — |
-| 9. Cancel placed order | NOT RUN | No order was placed. | — |
-| Allergen guardrail | NOT RUN | Could not make an authenticated cart/API request or load a profile/menu with the backend unavailable. | — |
+| 1. Sign up | NOT RUN | Browser page unavailable; no signup attempted. | Not observed; browser connection unavailable. |
+| 2. Profile | NOT RUN | Browser page unavailable; profile not changed or reloaded. | Not observed; browser connection unavailable. |
+| 3. Search Bengaluru | NOT RUN | Browser page unavailable; search not performed. | Not observed; browser connection unavailable. |
+| 4. Restaurant menu | NOT RUN | Browser page unavailable; menu and blocked dishes not inspected. | Not observed; browser connection unavailable. |
+| 5. Add allowed dish and reload | NOT RUN | Browser page unavailable; no dish added. | Not observed; browser connection unavailable. |
+| 6. Genie preview | NOT RUN | Browser page unavailable; no prompt sent, so no request status or error event was captured. | Not observed; browser connection unavailable. |
+| 7. Check before confirmation | NOT RUN | Browser page unavailable; no orders check was made. | Not observed; browser connection unavailable. |
+| 8. Confirm order | NOT RUN | Browser page unavailable; no confirmation action taken. | Not observed; browser connection unavailable. |
+| 9. Cancel order | NOT RUN | Browser page unavailable; no order was placed or cancelled. | Not observed; browser connection unavailable. |
+
+**Peanut allergen guardrail:** NOT RUN — browser page unavailable; no dish-add attempt was made.
 
 Baseline: 0 of 9 PASS
 
-Failing steps in priority order: 1 (signup blocked), 2 (profile blocked), 3 (restaurant search blocked), 6 (Genie request blocked). The common blocker is that the backend was not listening on port 4000. Steps 4, 5, 7, 8, 9 and the allergen guardrail were not run because their prerequisites were unavailable.
+Failing steps in priority order: None assessed. Steps 1–9 remain NOT RUN because the real browser could not be connected to.

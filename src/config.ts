@@ -11,6 +11,15 @@ const num = (value: string | undefined, fallback: number): number => {
 };
 
 let missingProductionMongoUriLogged = false;
+const warnedKeyMismatches = new Set<string>();
+
+export type LlmProvider = "groq" | "gemini" | "openrouter" | "mock";
+
+const providerKeys = {
+  groq: { variable: "GROQ_API_KEY", prefix: "gsk_" },
+  gemini: { variable: "GEMINI_API_KEY", prefix: "AIza" },
+  openrouter: { variable: "OPENROUTER_API_KEY", prefix: "sk-or-" },
+} as const;
 
 export const config = {
   port: () => num(process.env.PORT, 4000),
@@ -38,8 +47,29 @@ export const config = {
     return v > 0 ? v : 1;
   },
   tokenTtlHours: () => num(process.env.TOKEN_TTL_HOURS, 24 * 7),
-  llmProvider: () => (process.env.LLM_PROVIDER ?? "gemini").trim().toLowerCase(),
-  llmApiKey: () => process.env.LLM_API_KEY?.trim() ?? "",
+  llmProvider: (): LlmProvider => {
+    const provider = (process.env.LLM_PROVIDER ?? "gemini").trim().toLowerCase();
+    if (provider === "groq" || provider === "gemini" || provider === "openrouter" || provider === "mock") {
+      return provider;
+    }
+    throw new Error("Unsupported LLM_PROVIDER. Use groq, gemini, openrouter or mock.");
+  },
+  llmApiKey: (): string => {
+    const provider = config.llmProvider();
+    if (provider === "mock") return "";
+
+    const { variable, prefix } = providerKeys[provider];
+    const providerKey = process.env[variable]?.trim();
+    const fallbackKey = process.env.LLM_API_KEY?.trim();
+    const key = providerKey || fallbackKey || "";
+    const keyVariable = providerKey ? variable : fallbackKey ? "LLM_API_KEY" : variable;
+    const warningId = `${keyVariable}:${provider}`;
+    if (key && !key.startsWith(prefix) && !warnedKeyMismatches.has(warningId)) {
+      console.warn(`${keyVariable} does not look like a ${provider} key`);
+      warnedKeyMismatches.add(warningId);
+    }
+    return key;
+  },
   llmModel: () => process.env.LLM_MODEL?.trim() ?? "",
   llmBaseUrl: () => process.env.LLM_BASE_URL?.trim() ?? "",
   /** USD per 1M tokens, used only for the eval cost estimate. */

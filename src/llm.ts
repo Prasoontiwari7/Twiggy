@@ -1,13 +1,13 @@
 /**
- * LLM client. Gemini and Groq both expose OpenAI-compatible chat completions
- * with streaming and tool calling, so one implementation covers both. The API
- * key is read from the environment and never leaves the server.
+ * LLM client. Gemini, Groq and OpenRouter expose OpenAI-compatible chat
+ * completions with streaming and tool calling. The API key is read from the
+ * environment and never leaves the server.
  *
  * LLM_PROVIDER=mock selects a deterministic rule-based policy that needs no
  * network. It exists to smoke-test the agent loop, tests and eval harness; it
  * is not a stand-in for model quality.
  */
-import { config } from "./config";
+import { config, type LlmProvider } from "./config";
 import { AppError } from "./errors";
 
 export interface ToolCall {
@@ -55,13 +55,13 @@ export interface LlmClient {
 
 interface ProviderDefaults {
   baseUrl: string;
-  model: string;
+  model?: string;
   /** USD per 1M tokens (list price of the paid tier; free tiers cost 0). */
   priceIn: number;
   priceOut: number;
 }
 
-const PROVIDERS: Record<string, ProviderDefaults> = {
+const PROVIDERS: Record<Exclude<LlmProvider, "mock">, ProviderDefaults> = {
   groq: { baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", priceIn: 0.59, priceOut: 0.79 },
   gemini: {
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -69,20 +69,21 @@ const PROVIDERS: Record<string, ProviderDefaults> = {
     priceIn: 0.3,
     priceOut: 2.5,
   },
-  mock: { baseUrl: "", model: "mock-policy", priceIn: 0, priceOut: 0 },
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", priceIn: 0, priceOut: 0 },
 };
+const MOCK_PROVIDER: ProviderDefaults = { baseUrl: "", model: "mock-policy", priceIn: 0, priceOut: 0 };
 
 export function llmConfigured(): boolean {
   const provider = config.llmProvider();
-  return provider === "mock" || (provider in PROVIDERS && config.llmApiKey() !== "");
+  return provider === "mock" || config.llmApiKey() !== "";
 }
 
 export function llmPricing(): { provider: string; model: string; priceIn: number; priceOut: number } {
   const provider = config.llmProvider();
-  const d = PROVIDERS[provider] ?? PROVIDERS.gemini;
+  const d = provider === "mock" ? MOCK_PROVIDER : PROVIDERS[provider];
   return {
     provider,
-    model: config.llmModel() || d.model,
+    model: config.llmModel() || d.model || "",
     priceIn: config.llmPriceInPerM() ?? d.priceIn,
     priceOut: config.llmPriceOutPerM() ?? d.priceOut,
   };
@@ -92,13 +93,15 @@ export function createLlmClient(): LlmClient {
   const provider = config.llmProvider();
   if (provider === "mock") return createMockLlm();
   const defaults = PROVIDERS[provider];
-  if (!defaults) {
-    throw new AppError(503, "llm_not_configured", `Unsupported LLM_PROVIDER "${provider}". Use gemini, groq or mock.`);
-  }
   const apiKey = config.llmApiKey();
-  if (!apiKey) throw new AppError(503, "llm_not_configured", "LLM_API_KEY is not set on the server.");
+  if (!apiKey) throw new AppError(503, "llm_not_configured", `No API key is set for ${provider} or LLM_API_KEY.`);
+  const configuredModel = config.llmModel();
+  if (provider === "openrouter" && !configuredModel) {
+    throw new AppError(503, "llm_model_required", "LLM_MODEL must be set in .env for OpenRouter. Choose a model id from npm run models.");
+  }
   const baseUrl = (config.llmBaseUrl() || defaults.baseUrl).replace(/\/$/, "");
-  const model = config.llmModel() || defaults.model;
+  const model = configuredModel || defaults.model;
+  if (!model) throw new AppError(503, "llm_model_required", "Set LLM_MODEL in .env.");
 
   return {
     provider,
@@ -117,13 +120,20 @@ export function createLlmClient(): LlmClient {
       }
       if (provider === "groq") body.seed = 42;
 
-      const res = await fetchWithRetry(`${baseUrl}/chat/completions`, apiKey, body, req.signal);
+      const res = await fetchWithRetry(`${baseUrl}/chat/completions`, apiKey, body, provider, model, req.signal);
       return readStream(res, req.onTextDelta);
     },
   };
 }
 
-async function fetchWithRetry(url: string, apiKey: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+async function fetchWithRetry(
+  url: string,
+  apiKey: string,
+  body: unknown,
+  provider: Exclude<LlmProvider, "mock">,
+  model: string,
+  signal?: AbortSignal,
+): Promise<Response> {
   const retryable = new Set([429, 500, 502, 503, 504]);
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, {
@@ -136,12 +146,20 @@ async function fetchWithRetry(url: string, apiKey: string, body: unknown, signal
     if (retryable.has(res.status) && attempt < 4) {
       const retryAfter = Number(res.headers.get("retry-after"));
       const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt;
-      await res.text().catch(() => "");
+      await res.body?.cancel().catch(() => undefined);
       await new Promise((r) => setTimeout(r, Math.min(waitMs, 30_000)));
       continue;
     }
-    const detail = await res.text().catch(() => "");
-    console.error(`[llm] provider error ${res.status}: ${detail.slice(0, 500)}`);
+    if (res.status === 401 || res.status === 403) {
+      throw new AppError(502, "llm_auth_failed", `The provider rejected the API key. Check the key for ${provider} in .env.`);
+    }
+    if (res.status === 404) {
+      throw new AppError(
+        502,
+        "llm_model_not_found",
+        `Model ${model} is not available for ${provider}. Set LLM_MODEL in .env or run npm run models.`,
+      );
+    }
     throw new AppError(502, "llm_error", `The language model provider returned HTTP ${res.status}.`);
   }
 }

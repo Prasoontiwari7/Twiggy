@@ -8,6 +8,7 @@
     "seed": "tsx scripts/seed.ts",
     "eval": "tsx scripts/eval.ts",
     "smoke": "tsx scripts/smoke.ts",
+    "models": "tsx scripts/list-models.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

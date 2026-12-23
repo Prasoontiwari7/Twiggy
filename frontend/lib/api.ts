@@ -3,6 +3,14 @@ export class ApiError extends Error {
 }
 export const base = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/,"");
 export function token() { return typeof window === "undefined" ? null : localStorage.getItem("twiggy_token"); }
+export function notifyAccountChange() {
+ if (typeof window !== "undefined") window.dispatchEvent(new Event("twiggy-account-change"));
+}
+export function subscribeAccount(listener:()=>void) {
+ window.addEventListener("twiggy-account-change",listener);
+ window.addEventListener("storage",listener);
+ return ()=>{window.removeEventListener("twiggy-account-change",listener);window.removeEventListener("storage",listener)};
+}
 export async function request(path:string, options:RequestInit = {}) {
  const headers = new Headers(options.headers);
  headers.set("Content-Type","application/json");

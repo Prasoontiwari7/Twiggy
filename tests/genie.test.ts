@@ -25,7 +25,6 @@ class ScriptedProvider implements LlmClient {
 }
 
 const result = (text = "", toolCalls: ToolCall[] = []): LlmResult => ({ text, toolCalls, usage: { promptTokens: 1, completionTokens: 1 } });
-const toolMessages = (r: LlmRequest) => r.messages.filter((m) => m.role === "tool");
 
 beforeAll(async () => { await startTestDb(); });
 beforeEach(async () => { await resetData(); await seedFixture(); });
@@ -33,27 +32,65 @@ afterEach(() => { vi.restoreAllMocks(); });
 afterAll(async () => { await stopTestDb(); });
 
 describe("Genie golden path", () => {
-  it("searches, previews with confirmationId, and ends with the preview without placing", async () => {
+  it("returns cards for a budget-only food search without relying on the model", async () => {
+    const user = await makeUser({diet:"veg",allergens:["peanut"],city:"Bengaluru",budget:500});
+    const events: Array<{type:string;restaurants?:Array<{id:string}>;options?:Array<{name:string;price:number}>}> = [];
+    const provider = new ScriptedProvider([()=>result("Choose a restaurant or dish from the options below.")]);
+    const run = await runAgent({userId:user.id,messages:[{role:"user",content:"food under 500"}],llm:provider,emit:e=>events.push(e)});
+    expect(run.llmCalls).toBe(0);
+    expect(run.toolCalls[0].name).toBe("search_restaurants");
+    expect(events.find(e=>e.type==="restaurants")?.restaurants?.length).toBeGreaterThan(0);
+    const options = events.find(e=>e.type==="options")?.options ?? [];
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.every(d=>d.price<=500&&!/peanut/i.test(d.name))).toBe(true);
+  });
+  it("keeps the explicit price limit, city and peanut restriction across turns", async () => {
+    const user = await makeUser({diet:"veg",allergens:["peanut"],city:"Bengaluru",budget:500});
+    const first = await runAgent({userId:user.id,messages:[{role:"user",content:"order a veg dinner under 350 in Bengaluru"}],
+      llm:new ScriptedProvider([()=>result("",[tool("search_restaurants",{city:"Delhi",maxPrice:900})]),()=>result("Try an invented dish for ₹900.")])});
+    const events: Array<{type:string;options?:Array<{name:string;price:number}>}> = [];
+    const second = await runAgent({userId:user.id,messages:[
+      {role:"user",content:"order a veg dinner under 350 in Bengaluru"},{role:"assistant",content:first.text},{role:"user",content:"show more"},
+    ],llm:new ScriptedProvider([()=>result("",[tool("search_restaurants",{city:"Delhi",maxPrice:999})]),()=>result("Invented Feast costs ₹999.")]),emit:e=>events.push(e)});
+    expect(second.toolCalls[0].args).toMatchObject({city:"Bengaluru",maxPrice:350});
+    const options = events.filter(e=>e.type==="options").at(-1)?.options ?? [];
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.every(d=>d.price<=350&&!/peanut/i.test(d.name))).toBe(true);
+    expect(second.text).not.toContain("Invented Feast");
+    expect(second.text).not.toContain("999");
+  });
+
+  it("opens only a returned open restaurant menu without adding to the cart", async () => {
+    const user = await makeUser({diet:"veg",allergens:["peanut"],city:"Bengaluru",budget:350});
+    const first = await runAgent({userId:user.id,messages:[{role:"user",content:"find dinner under 350"}],
+      llm:new ScriptedProvider([()=>result("",[tool("search_restaurants",{})]),()=>result("Choose.")])});
+    const history = [{role:"user" as const,content:"find dinner under 350"},{role:"assistant" as const,content:first.text}];
+    const events: Array<{type:string;options?:Array<{price:number;name:string}>}> = [];
+    const menu = await runAgent({userId:user.id,messages:[...history,{role:"user",content:"show menu T-R1"}],emit:e=>events.push(e)});
+    expect(menu.toolCalls.map(c=>c.name)).toEqual(["get_menu"]);
+    expect(events.find(e=>e.type==="options")?.options?.every(d=>d.price<=350&&!/peanut/i.test(d.name))).toBe(true);
+    const closed = await runAgent({userId:user.id,messages:[...history,{role:"user",content:"show menu T-R2"}]});
+    expect(closed.toolCalls).toHaveLength(0);
+    expect((await services.viewCart(user.id)).itemCount).toBe(0);
+  });
+  it("offers choices, then adds and previews only after a dish is selected", async () => {
     const user = await makeUser({ diet: "veg", city: "Bengaluru", budget: 350 });
     const provider = new ScriptedProvider([
       () => result("", [tool("search_restaurants", { city: "Bengaluru", veg: true, maxPrice: 350, query: "dinner", minRating: 3, maxEtaMinutes: 60 })]),
-      (r) => toolMessages(r).some((m) => m.name === "search_restaurants")
-        ? result("", [tool("add_to_cart", { dishId: "T-D-JAIN", qty: 1 })]) : result("No search result.", []),
-      () => result("", [tool("preview_order")]),
-      (r) => {
-        const preview = JSON.parse(toolMessages(r).at(-1)?.content ?? "{}");
-        expect(preview.data.confirmationId).toBeTypeOf("string");
-        return result(`Preview ready: ${preview.data.items[0].name}, ₹${preview.data.total}. Reply yes to place it.`);
-      },
+      () => result("Choose a dish."),
     ]);
     const events: Array<{ type: string; name?: string; result?: any }> = [];
     const run = await runAgent({ userId: user.id, messages: [{ role: "user", content: "order a veg dinner under 350 in Bengaluru" }], llm: provider, emit: (e) => events.push(e as any) });
     expect(run.toolCalls.map((c) => c.name)).toContain("search_restaurants");
-    expect(run.toolCalls.map((c) => c.name)).toContain("preview_order");
-    expect(run.toolCalls.find((c) => c.name === "preview_order")?.result.confirmationId).toBeTypeOf("string");
-    expect(run.text).toContain("Preview ready");
+    expect(events.some(e => e.type === "options")).toBe(true);
+    expect(run.toolCalls.some(c => c.name === "add_to_cart")).toBe(false);
     expect(run.toolCalls.some((c) => c.name === "place_order")).toBe(false);
-    expect(events.find((e) => e.type === "tool_result" && e.name === "preview_order")?.result.confirmationId).toBeTypeOf("string");
+    const selected = await runAgent({userId:user.id, messages:[
+      {role:"user",content:"order a veg dinner under 350 in Bengaluru"},
+      {role:"assistant",content:run.text},{role:"user",content:"add T-D-JAIN"},
+    ]});
+    expect(selected.toolCalls.map(c=>c.name)).toEqual(["add_to_cart","preview_order"]);
+    expect((await services.listOrders(user.id)).length).toBe(0);
   });
 
   it("does not execute an identical repeated tool call twice", async () => {

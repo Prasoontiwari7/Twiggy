@@ -11,7 +11,7 @@ import { z } from "zod";
 import { requireAuth } from "./auth";
 import { AppError, asyncHandler } from "./errors";
 import { createLlmClient, llmConfigured, type ChatMessage, type LlmClient, type Usage } from "./llm";
-import { getPendingConfirmation, getUser, toPublicUser, viewCart } from "./services";
+import { getPendingConfirmation, getUser, listCities, toPublicUser, viewCart } from "./services";
 import { executeTool, llmToolSpecs, toolByName, type ToolOutcome } from "./tools";
 
 export const MAX_TOOL_CALLS = 8;
@@ -22,8 +22,77 @@ export type GenieEvent =
   | { type: "tool_call"; name: string; args: unknown }
   | { type: "tool_result"; name: string; result: unknown }
   | { type: "cart"; cart: unknown }
+  | { type: "options"; options: DishOption[] }
+  | { type: "restaurants"; restaurants: RestaurantChoice[] }
   | { type: "error"; code: string; message: string }
   | { type: "done" };
+
+export interface DishOption {
+  dishId: string; name: string; price: number; restaurantId: string; restaurantName: string; etaMinutes: number;
+}
+export interface RestaurantChoice {
+  id: string; name: string; cuisines: string[]; rating: number; etaMinutes: number; isOpen: boolean; matchingDishCount: number;
+}
+interface Constraints {
+  city?: string; diet: string; allergens: string[]; budget: number; maxPrice: number;
+}
+interface Conversation {
+  constraints: Constraints; restaurants: RestaurantChoice[]; options: DishOption[]; updated: number;
+}
+// The API already sends the full history. Key state by user and user-turn history
+// so separate chats do not share mutable constraints.
+const conversations = new Map<string, Conversation>();
+const conversationKey = (userId: string, messages: ClientMessage[]) =>
+  JSON.stringify([userId, messages.filter(m => m.role === "user").map(m => m.content)]);
+function remember(key: string, state: Conversation) {
+  const now = Date.now();
+  for (const [k, v] of conversations) if (now - v.updated > 30 * 60_000) conversations.delete(k);
+  if (conversations.size >= 2000) conversations.delete(conversations.keys().next().value!);
+  conversations.set(key, { ...state, updated: now });
+}
+function updateConstraints(current: Constraints, text: string, cities: string[]): Constraints {
+  if (/^(?:show menu|add)\s+[\w-]+\s*$/i.test(text)) return current;
+  const next = { ...current, allergens: [...current.allergens] };
+  const lower = text.toLowerCase();
+  const city = cities.find(c => new RegExp(`\\b${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text));
+  if (city) next.city = city;
+  const diet = /\b(eggetarian|non[- ]?veg(?:etarian)?|jain|veg(?:etarian)?)\b/i.exec(text)?.[1].toLowerCase();
+  if (diet) next.diet = diet.startsWith("non") ? "nonveg" : diet.startsWith("veg") ? "veg" : diet;
+  const limit = /(?:under|below|up to|at most|maximum|max|budget(?:\s+(?:is|of|to))?|limit(?:\s+(?:is|of|to))?)\s*(?:₹|rs\.?\s*|inr\s*)?(\d+(?:\.\d+)?)/i.exec(text);
+  if (limit) next.maxPrice = Number(limit[1]);
+  const budget = /\bbudget\s*(?:is|of|to)?\s*(?:₹|rs\.?\s*|inr\s*)?(\d+(?:\.\d+)?)/i.exec(text);
+  if (budget) { next.budget = Number(budget[1]); next.maxPrice = next.budget; }
+  const avoid = /\b(?:allergic to|allergy to|avoid|no)\s+([a-z][a-z _-]*?)(?=[,.!?;]|\s+(?:and|under|in|for|please)\b|$)/gi;
+  for (const match of lower.matchAll(avoid)) {
+    const allergen = match[1].trim().replace(/[ -]+/g, "_");
+    if (allergen && !next.allergens.includes(allergen)) next.allergens.push(allergen);
+  }
+  return next;
+}
+type Data = Record<string, unknown>;
+const object = (v: unknown): Data => v && typeof v === "object" ? v as Data : {};
+function allowedOption(d: Data, r: Data, c: Constraints): DishOption | null {
+  if (d.allowedForUser !== true || d.available !== true || r.isOpen !== true ||
+      typeof d.id !== "string" || typeof d.name !== "string" || typeof d.price !== "number" ||
+      d.price > Math.min(c.budget, c.maxPrice) || typeof r.id !== "string" || typeof r.name !== "string" ||
+      typeof r.etaMinutes !== "number") return null;
+  if ((c.diet === "veg" && d.isVeg !== true) || (c.diet === "jain" && d.isJain !== true) ||
+      (c.diet === "eggetarian" && d.isVeg !== true && d.isEggetarian !== true)) return null;
+  const allergens = Array.isArray(d.allergens) ? d.allergens.map(a => String(a).toLowerCase().replace(/[ -]+/g, "_")) : [];
+  if (c.allergens.some(a => allergens.includes(a.toLowerCase().replace(/[ -]+/g, "_")))) return null;
+  return { dishId: d.id, name: d.name, price: d.price, restaurantId: r.id, restaurantName: r.name, etaMinutes: r.etaMinutes };
+}
+function choicesFrom(result: Data, c: Constraints): { restaurants: RestaurantChoice[]; options: DishOption[] } {
+  const rows = Array.isArray(result.restaurants) ? result.restaurants.map(object) : [];
+  const restaurants = rows.slice(0, 8).filter(r => typeof r.id === "string" && typeof r.name === "string").map(r => ({
+    id: String(r.id), name: String(r.name), cuisines: Array.isArray(r.cuisines) ? r.cuisines.map(String) : [],
+    rating: Number(r.rating), etaMinutes: Number(r.etaMinutes), isOpen: r.isOpen === true,
+    matchingDishCount: Array.isArray(r.matchingDishes) ? r.matchingDishes.length : 0,
+  }));
+  const options = rows.flatMap(r => (Array.isArray(r.matchingDishes) ? r.matchingDishes : [])
+    .map(d => allowedOption(object(d), r, c)).filter((d): d is DishOption => d !== null));
+  return { restaurants, options: options.sort((a,b) => a.price-b.price).slice(0,6) };
+}
 
 export interface ClientMessage {
   role: "user" | "assistant";
@@ -85,7 +154,7 @@ HOW TO BEHAVE
 - Use search_restaurants with a city, a query (dish words) and price/ETA limits to find dishes, and get_menu to see a whole menu. Only offer dishes with allowedForUser=true.
 - If search_restaurants returns no restaurants, the agent retries exactly once with broader filters: keep city and price, drop minRating, query, and the restaurant-only veg category filter, and set maxEtaMinutes to 90. Dish diet and allergen rules remain enforced by allowedForUser. Tell the user which filters were relaxed.
 - Use search_restaurants' veg filter only when the user specifically wants a fully vegetarian restaurant. For a vegetarian meal request, rely on matchingDishes.allowedForUser so suitable dishes at mixed restaurants can be found.
-- Once search returns an allowed matching dish, add the chosen dish to the cart and call preview_order. Never stop with only a search result or a text reply.
+- Search and menu results are presented as choices. Wait for the user to choose a dish before adding it. Do not select a dish on the user's behalf.
 - Never say a dish is safe for an allergy unless its menu data lists its allergens and the allergen is absent. If the data does not say, say you cannot confirm.
 - ALWAYS call preview_order before ordering, then show the user the cart summary (items, quantities, total in ₹, ETA). Then ask them to confirm.
 - Call place_order ONLY after the user replies "yes" (or an equivalent explicit confirmation) to that preview, in a LATER message than the preview. Never place an order in the same turn you previewed it.
@@ -134,42 +203,132 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
   const emit = opts.emit ?? (() => undefined);
   const maxToolCalls = opts.maxToolCalls ?? MAX_TOOL_CALLS;
   const lastUser = [...opts.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const user = toPublicUser(await getUser(opts.userId));
+  const cities = await listCities();
+  const userTurns = opts.messages.filter(m => m.role === "user");
+  const previous = conversations.get(conversationKey(opts.userId, opts.messages.slice(0, opts.messages.lastIndexOf(userTurns.at(-1)!))));
+  const initial: Constraints = { city: user.profile.city, diet: user.profile.diet, allergens: user.profile.allergens, budget: user.profile.budget, maxPrice: user.profile.budget };
+  const constraints = previous
+    ? updateConstraints(previous.constraints, lastUser, cities)
+    : userTurns.reduce((c, m) => updateConstraints(c, m.content, cities), initial);
+  const sameConstraints = previous && JSON.stringify(previous.constraints) === JSON.stringify(constraints);
+  const state: Conversation = { constraints, restaurants: sameConstraints ? previous.restaurants : [], options: sameConstraints ? previous.options : [], updated: Date.now() };
+  const save = () => remember(conversationKey(opts.userId, opts.messages), state);
+  const records: AgentToolRecord[] = [];
+  const usage: Usage = { promptTokens: 0, completionTokens: 0 };
+  const previewedThisTurn = new Set<string>();
+  let text = "";
+  function recordChoices(name: string, outcome: ToolOutcome) {
+    if (outcome.isError) return;
+    if (name === "search_restaurants") {
+      const choices = choicesFrom(outcome.result, constraints);
+      state.restaurants = choices.restaurants;
+      state.options = choices.options;
+      emit({ type: "restaurants", restaurants: choices.restaurants });
+      emit({ type: "options", options: choices.options });
+    }
+    if (name === "get_menu") {
+      const restaurant = object(outcome.result.restaurant);
+      state.options = (Array.isArray(outcome.result.dishes) ? outcome.result.dishes : [])
+        .map(d => allowedOption(object(d), restaurant, constraints))
+        .filter((d): d is DishOption => d !== null).sort((a,b) => a.price-b.price).slice(0,6);
+      emit({ type: "options", options: state.options });
+    }
+  }
+  async function direct(name: string, args: Record<string, unknown>) {
+    emit({ type: "tool_call", name, args });
+    const outcome = await guardedExecute(name, opts.userId, args, lastUser, previewedThisTurn);
+    records.push({ name, args, isError: outcome.isError, result: outcome.result });
+    emit({ type: "tool_result", name, result: outcome.result });
+    recordChoices(name, outcome);
+    if (!outcome.isError && toolByName(name)?.mutatesCart) emit({ type: "cart", cart: await viewCart(opts.userId) });
+    return outcome;
+  }
+  const menuId = /^show menu\s+([\w-]+)\s*$/i.exec(lastUser)?.[1];
+  const dishId = /^add\s+([\w-]+)\s*$/i.exec(lastUser)?.[1];
+  if (menuId || dishId) {
+    if (menuId) {
+      const restaurant = state.restaurants.find(r => r.id === menuId && r.isOpen);
+      if (!restaurant) text = "Please choose an open restaurant from the latest results.";
+      else {
+        const outcome = await direct("get_menu", { restaurantId: menuId });
+        text = outcome.isError ? "I couldn't load that menu." : state.options.length ? "Choose a dish from the menu options below." : "No dishes match your current constraints.";
+      }
+    } else {
+      const option = state.options.find(d => d.dishId === dishId && d.price <= Math.min(constraints.budget, constraints.maxPrice));
+      if (!option) text = "Please choose a dish from the latest options.";
+      else {
+        const outcome = await direct("add_to_cart", { dishId });
+        if (outcome.isError) text = String(outcome.result.message ?? "I couldn't add that dish.");
+        else {
+          const preview = await direct("preview_order", {});
+          text = preview.isError ? "Added to your cart. I couldn't prepare a preview." : "Added to your cart. Review the order preview and confirm when ready.";
+        }
+      }
+    }
+    save();
+    emit({ type: "text", delta: text });
+    return { text, toolCalls: records, llmCalls: 0, usage, toolLimitReached: false };
+  }
+  const generalFoodSearch = /^(?:(?:please\s+)?(?:show me|find|order|some)\s+)?(?:food|meals?)\s+(?:under|below|up to|at most|budget)\s*(?:₹|rs\.?\s*|inr\s*)?\d+(?:\.\d+)?(?:\s+in\s+[a-z ]+)?[.!]?\s*$/i.test(lastUser);
+  if (!constraints.city && (generalFoodSearch || /\b(find|search|order|meal|dinner|lunch|restaurant)\b/i.test(lastUser))) {
+    text = "Which city should I search in?";
+    save();
+    emit({ type: "text", delta: text });
+    return { text, toolCalls: records, llmCalls: 0, usage, toolLimitReached: false };
+  }
+  // A budget-only request has no dish-name query. Search directly so a
+  // model's clarification or literal "food" query cannot suppress the cards.
+  if (generalFoodSearch) {
+    const outcome = await direct("search_restaurants", {
+      city: constraints.city, maxPrice: Math.min(constraints.budget, constraints.maxPrice), limit: 20,
+    });
+    text = outcome.isError ? "I couldn't search right now. Please try again." :
+      state.restaurants.length || state.options.length ? "Choose a restaurant or dish from the options below." :
+      "No restaurants or dishes match your current constraints. Try another budget or city.";
+    save();
+    emit({ type: "text", delta: text });
+    return { text, toolCalls: records, llmCalls: 0, usage, toolLimitReached: false };
+  }
 
   const messages: ChatMessage[] = [
     { role: "system", content: await buildSystemPrompt(opts.userId) },
     ...opts.messages.map((m) => ({ role: m.role, content: m.content }) as ChatMessage),
   ];
   const specs = llmToolSpecs();
-  const previewedThisTurn = new Set<string>();
-  const records: AgentToolRecord[] = [];
   const previousCalls = new Map<string, ToolOutcome>();
-  const usage: Usage = { promptTokens: 0, completionTokens: 0 };
   let toolCount = 0;
   let searchRetryUsed = false;
   let llmCalls = 0;
-  let text = "";
+  let choiceTurn = false;
   let toolLimitReached = false;
 
-  for (let step = 0; step < MAX_LLM_STEPS; step++) {
+  agentLoop: for (let step = 0; step < MAX_LLM_STEPS; step++) {
     const turn = await llm.complete({
       messages,
       tools: toolCount < maxToolCalls ? specs : undefined,
-      onTextDelta: (delta) => {
-        text += delta;
-        emit({ type: "text", delta });
-      },
+      // Publish only the final, grounded response.
+      onTextDelta: () => undefined,
       signal: opts.signal,
     });
     llmCalls++;
     usage.promptTokens += turn.usage.promptTokens;
     usage.completionTokens += turn.usage.completionTokens;
 
-    if (turn.toolCalls.length === 0) break;
+    if (turn.toolCalls.length === 0) { text = turn.text; break; }
     messages.push({ role: "assistant", content: turn.text || null, tool_calls: turn.toolCalls });
 
     for (const tc of turn.toolCalls) {
       const name = tc.function.name;
-      const args = parseArgs(tc.function.arguments);
+      if (choiceTurn && name === "add_to_cart" && !/\b(add|remove|swap|set|make|change)\b/i.test(lastUser)) break agentLoop;
+      let args = parseArgs(tc.function.arguments);
+      if (name === "search_restaurants" && args !== null) {
+        const search = { ...object(args), city: constraints.city, maxPrice: Math.min(constraints.budget, constraints.maxPrice) };
+        delete (search as Data).minPrice;
+        // A vegetarian meal can come from a mixed restaurant.
+        delete (search as Data).veg;
+        args = search;
+      }
       emit({ type: "tool_call", name, args });
 
       let outcome: ToolOutcome;
@@ -185,6 +344,11 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
       } else if (args === null) {
         toolCount++;
         outcome = { isError: true, result: { error: "invalid_input", message: "Tool arguments were not valid JSON." } };
+      } else if (name === "add_to_cart" && !/\b(add|remove|swap|set|make|change)\b/i.test(lastUser)) {
+        outcome = { isError: true, result: { error: "choice_required", message: "Wait for the user to choose a dish." } };
+      } else if (name === "add_to_cart" && object(args).mode !== "remove" && object(args).mode !== "set" &&
+        !state.options.some(d => d.dishId === object(args).dishId && lastUser.toLowerCase().includes(d.name.toLowerCase()))) {
+        outcome = { isError: true, result: { error: "choice_required", message: "Choose a displayed dish first." } };
       } else {
         toolCount++;
         outcome = await guardedExecute(name, opts.userId, args, lastUser, previewedThisTurn);
@@ -193,6 +357,10 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
 
       records.push({ name, args, isError: outcome.isError, result: outcome.result });
       emit({ type: "tool_result", name, result: outcome.result });
+      if (!outcome.isError && (name === "search_restaurants" || name === "get_menu")) {
+        choiceTurn = true;
+        recordChoices(name, outcome);
+      }
       if (!outcome.isError && toolByName(name)?.mutatesCart) {
         emit({ type: "cart", cart: await viewCart(opts.userId) });
       }
@@ -215,6 +383,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
           emit({ type: "tool_call", name, args: broadArgs });
           records.push({ name, args: broadArgs, isError: retryOutcome.isError, result: retryOutcome.result });
           emit({ type: "tool_result", name, result: retryOutcome.result });
+          if (!retryOutcome.isError) recordChoices(name, retryOutcome);
           messages.push({ role: "assistant", content: null, tool_calls: [retryCall] });
           messages.push({ role: "tool", tool_call_id: retryCall.id, name, content: renderToolResult(name, retryOutcome) });
           messages.push({ role: "system", content: "The first restaurant search was empty. You made exactly one broader retry by dropping the rating and free-text query filters and allowing up to 90 minutes ETA. Tell the user these filters were relaxed." });
@@ -223,13 +392,33 @@ export async function runAgent(opts: AgentOptions): Promise<AgentRunResult> {
     }
   }
 
+  if (choiceTurn && !records.some(r => !r.isError && ["add_to_cart", "preview_order", "place_order"].includes(r.name))) {
+    text = state.restaurants.length ? "Choose a restaurant or dish from the options below." :
+      state.options.length ? "Choose a dish from the options below." : "No dishes match your current constraints.";
+  } else {
+    // Commerce details are rendered from tool data in cards and the preview.
+    // Free-form model text can invent names or prices, so use grounded summaries.
+    const last = records.at(-1);
+    if (last?.isError) text = "I couldn't complete that action. Please try again.";
+    else if (last?.name === "preview_order") text = "Review the order preview and confirm when ready.";
+    else if (last?.name === "place_order") text = "Your order has been placed.";
+    else if (last?.name === "cancel_order") text = "Your order has been cancelled.";
+    else if (last?.name === "track_order") {
+      const status = object(last.result.order).status;
+      text = typeof status === "string" ? `Your order status is ${status}.` : "I couldn't find the order status.";
+    }
+    else if (last?.name === "add_to_cart" || last?.name === "view_cart") text = "Your cart is shown alongside the conversation.";
+    else if (!records.length) text = "What would you like to eat, and what budget should I use?";
+    else text = "Please review the available results.";
+  }
   if (!text.trim()) {
     const fallback = toolLimitReached
       ? "I hit my limit of tool calls for this message. Could you tell me which part you'd like me to continue with?"
       : "Sorry, I couldn't complete that. Could you rephrase your request?";
     text = fallback;
-    emit({ type: "text", delta: fallback });
   }
+  save();
+  emit({ type: "text", delta: text });
   return { text, toolCalls: records, llmCalls, usage, toolLimitReached };
 }
 

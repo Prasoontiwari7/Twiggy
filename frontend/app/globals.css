@@ -7,3 +7,60 @@
 @media(max-width:900px){.site-header{flex-wrap:wrap}.site-header nav{order:3;width:100%;justify-content:space-between}.landing{grid-template-columns:1fr 1fr;gap:20px}.hero-copy h1{font-size:clamp(54px,8vw,80px)}.intro-strip{grid-template-columns:repeat(2,1fr)}.filter-form{grid-template-columns:repeat(2,1fr)}.restaurant-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:650px){.site-header{padding:13px 20px;gap:8px}.brand{font-size:30px}.brand-icon{width:31px;height:31px;font-size:21px}.header-actions{gap:5px}.header-actions .compact{padding:9px 12px;font-size:13px}.site-header nav{gap:8px}.site-header nav a{font-size:13px}.landing,.menu-layout,.genie-layout{grid-template-columns:1fr}.landing{padding:27px 20px}.hero-copy h1{font-size:clamp(64px,17vw,100px);margin:18px 0}.hero-copy p{font-size:18px}.scene-panel{height:300px}.intro-strip{grid-template-columns:1fr 1fr;gap:16px}.restaurant-grid,.filter-form{grid-template-columns:1fr}.surface{padding:17px}.cart{position:static}.site-footer{gap:10px;flex-wrap:wrap}.dish{align-items:flex-start}.button-row{gap:10px}.page-wrap,.narrow{padding:24px 20px 48px}.columns{grid-template-columns:1fr}.chat-log{max-height:55vh}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* Shared interaction and presentation */
+html,body{overflow-x:clip}
+.site-header{position:relative;z-index:3}
+.brand-icon{color:var(--ink)}
+.page-enter{animation:page-in .28s ease-out}
+@keyframes page-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.restaurant-card{animation:card-in .38s ease-out both;transition:transform .2s,border-color .2s,box-shadow .2s}
+.restaurant-card:nth-child(3n+2){animation-delay:45ms}
+.restaurant-card:nth-child(3n){animation-delay:90ms}
+.restaurant-card:hover{transform:translateY(-3px);box-shadow:0 10px 25px #412c4917}
+@keyframes card-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+.card-art{height:112px;position:relative;overflow:hidden;background:radial-gradient(ellipse at 28% 70%,#a75742,#59334d 60%,#35273e);font-family:Georgia,serif}
+.card-art span{letter-spacing:0;font-family:Arial,sans-serif;font-size:13px}
+.card-art .art-orbit{font-size:65px;line-height:1;color:#ffdbaf;transform:rotate(-12deg)}
+.card-description{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.status-open,.status-closed{border-radius:20px;padding:4px 9px;background:#e1eddf;color:#285432}
+.status-closed{background:#f2ded8;color:#813a28}
+.restaurant-skeleton{height:260px;border-radius:18px;background:linear-gradient(100deg,#e6ded3 25%,#f8f0e6 45%,#e6ded3 65%);background-size:220% 100%;animation:shimmer 1.4s infinite}
+@keyframes shimmer{to{background-position:-220% 0}}
+.empty-state{padding:32px;border:1px dashed var(--line);border-radius:18px;color:var(--muted)}
+.empty-state h2{font:normal 28px Georgia,serif;color:var(--ink)}
+.tool-chips{display:flex;flex-wrap:wrap;gap:7px}
+.tool-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:20px;padding:6px 10px;font-size:12px;color:var(--plum);background:#f4e9df;animation:card-in .25s ease-out}
+.tool-chip.running svg{animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45;transform:scale(.85)}}
+.preview{animation:preview-in .35s ease-out}
+@keyframes preview-in{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:translateX(0)}}
+.cart-change{animation:card-in .3s ease-out}
+.cart-scene{height:145px;position:relative;overflow:hidden;border-radius:12px;margin-top:14px;background:radial-gradient(ellipse at center,#80516b,#392a42)}
+.bowl-illustration{display:block;width:100%;height:100%;max-height:100%;margin:auto;filter:drop-shadow(0 12px 12px #281d3026)}
+.scene-panel .bowl-illustration{padding:10%}
+.cart-scene .bowl-illustration{padding:4px}
+.cart-scene .food-scene{pointer-events:none}
+@media(prefers-reduced-motion:reduce){.page-enter,.restaurant-card,.restaurant-skeleton,.preview,.cart-change,.tool-chip,.tool-chip.running svg{animation:none!important;transition:none!important}.restaurant-card:hover{transform:none}}
+.genie-choices{display:grid;gap:18px}
+.genie-choices section{display:grid;gap:10px}
+.genie-choices h3{font:normal 22px Georgia,serif}
+.choice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px}
+.choice-card{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:8px;text-align:left;padding:15px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:400;animation:card-in .25s ease-out}
+.choice-card strong{font-size:17px}
+.choice-card span{color:var(--muted)}
+.choice-card span svg,.choice-meta{display:inline-flex;align-items:center;gap:5px}
+.choice-card button{margin-top:auto;padding:8px 12px;min-height:36px}
+button.choice-card:not(:disabled):hover{border-color:var(--accent)}
+button.choice-card:disabled{opacity:.55}
+.safe-markdown{overflow-wrap:anywhere;line-height:1.5}
+.safe-markdown p{margin:4px 0}
+.safe-markdown ul{padding-left:22px;list-style:disc}
+.markdown-table{overflow-x:auto}
+.markdown-table table{border-collapse:collapse}
+.markdown-table th,.markdown-table td{padding:6px;border:1px solid var(--line);text-align:left}
+@media(prefers-reduced-motion:reduce){.choice-card{animation:none}}
+.choice-card.blocked{background:#ece8e2;color:#5b525c}
+.choice-card .secondary:hover{border-color:var(--accent);background:#f4e9df}
+.choice-results{flex:0 0 auto;min-width:0;scroll-margin:8px}
+.choice-card{animation:none;opacity:1;visibility:visible;min-width:0}

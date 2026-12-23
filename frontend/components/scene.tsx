@@ -3,6 +3,7 @@ import {Canvas,useFrame} from "@react-three/fiber";
 import {Float,ContactShadows,OrbitControls} from "@react-three/drei";
 import {useEffect,useRef,useState} from "react";
 import type {Group} from "three";
+import {BowlFallback} from "./bowl-fallback";
 function Bowl({active}:{active:boolean}) {
  const ref=useRef<Group>(null);
  useFrame((_,dt)=>{if(ref.current && active) ref.current.rotation.y+=dt*.15});
@@ -21,5 +22,5 @@ export function FoodScene() {
  const update=()=>setFallback(!supported||motion.matches||window.innerWidth<600);update(); motion.addEventListener("change",update);window.addEventListener("resize",update);
  const observer=new IntersectionObserver(([entry])=>setVisible(entry.isIntersecting));if(container.current)observer.observe(container.current);
  return()=>{observer.disconnect();motion.removeEventListener("change",update);window.removeEventListener("resize",update)}},[]);
- return <div className="food-scene" ref={container} aria-label="Illustrated bowl of colorful food">{fallback?<div className="bowl-fallback">🍛</div>:<Canvas frameloop={visible?"always":"never"} camera={{position:[2.4,2.5,3.5],fov:38}} dpr={[1,1.5]}><ambientLight intensity={1.8}/><directionalLight position={[1,4,3]} intensity={3} color="#fff1d9"/><Float speed={1.5} rotationIntensity={.12} floatIntensity={.35}><Bowl active={visible}/></Float><ContactShadows position={[0,-.85,0]} opacity={.35} scale={5} blur={2.5}/><OrbitControls enableZoom={false} enablePan={false} minPolarAngle={.5} maxPolarAngle={1.4}/></Canvas>}</div>;
+ return <div className="food-scene" ref={container} aria-label="Illustrated bowl of colorful food">{fallback?<BowlFallback/>:<Canvas frameloop={visible?"always":"never"} camera={{position:[2.4,2.5,3.5],fov:38}} dpr={[1,1.5]}><ambientLight intensity={1.8}/><directionalLight position={[1,4,3]} intensity={3} color="#fff1d9"/><Float speed={1.5} rotationIntensity={.12} floatIntensity={.35}><Bowl active={visible}/></Float><ContactShadows position={[0,-.85,0]} opacity={.35} scale={5} blur={2.5}/><OrbitControls enableZoom={false} enablePan={false} minPolarAngle={.5} maxPolarAngle={1.4}/></Canvas>}</div>;
 }

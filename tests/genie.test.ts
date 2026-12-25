@@ -4,6 +4,8 @@ import { runAgent } from "../src/genie";
 import * as services from "../src/services";
 import { resetData, seedFixture, startTestDb, stopTestDb, makeUser } from "./helpers";
 
+let fixture: Awaited<ReturnType<typeof seedFixture>>;
+
 const tool = (name: string, args: Record<string, unknown> = {}): ToolCall => ({
   id: `script_${name}_${Math.random().toString(36).slice(2)}`,
   type: "function",
@@ -27,7 +29,7 @@ class ScriptedProvider implements LlmClient {
 const result = (text = "", toolCalls: ToolCall[] = []): LlmResult => ({ text, toolCalls, usage: { promptTokens: 1, completionTokens: 1 } });
 
 beforeAll(async () => { await startTestDb(); });
-beforeEach(async () => { await resetData(); await seedFixture(); });
+beforeEach(async () => { await resetData(); fixture = await seedFixture(); });
 afterEach(() => { vi.restoreAllMocks(); });
 afterAll(async () => { await stopTestDb(); });
 
@@ -66,10 +68,10 @@ describe("Genie golden path", () => {
       llm:new ScriptedProvider([()=>result("",[tool("search_restaurants",{})]),()=>result("Choose.")])});
     const history = [{role:"user" as const,content:"find dinner under 350"},{role:"assistant" as const,content:first.text}];
     const events: Array<{type:string;options?:Array<{price:number;name:string}>}> = [];
-    const menu = await runAgent({userId:user.id,messages:[...history,{role:"user",content:"show menu T-R1"}],emit:e=>events.push(e)});
+    const menu = await runAgent({userId:user.id,messages:[...history,{role:"user",content:`show menu ${fixture.open.externalId}`}],emit:e=>events.push(e)});
     expect(menu.toolCalls.map(c=>c.name)).toEqual(["get_menu"]);
     expect(events.find(e=>e.type==="options")?.options?.every(d=>d.price<=350&&!/peanut/i.test(d.name))).toBe(true);
-    const closed = await runAgent({userId:user.id,messages:[...history,{role:"user",content:"show menu T-R2"}]});
+    const closed = await runAgent({userId:user.id,messages:[...history,{role:"user",content:`show menu ${fixture.closed.externalId}`}]});
     expect(closed.toolCalls).toHaveLength(0);
     expect((await services.viewCart(user.id)).itemCount).toBe(0);
   });
@@ -87,7 +89,7 @@ describe("Genie golden path", () => {
     expect(run.toolCalls.some((c) => c.name === "place_order")).toBe(false);
     const selected = await runAgent({userId:user.id, messages:[
       {role:"user",content:"order a veg dinner under 350 in Bengaluru"},
-      {role:"assistant",content:run.text},{role:"user",content:"add T-D-JAIN"},
+      {role:"assistant",content:run.text},{role:"user",content:`add ${fixture.dishes.jain.externalId}`},
     ]});
     expect(selected.toolCalls.map(c=>c.name)).toEqual(["add_to_cart","preview_order"]);
     expect((await services.listOrders(user.id)).length).toBe(0);
@@ -96,14 +98,14 @@ describe("Genie golden path", () => {
   it("does not execute an identical repeated tool call twice", async () => {
     const user = await makeUser({ diet: "veg", city: "Bengaluru" });
     let calls = 0;
-    const sameSearch = () => { calls++; return result("", [tool("search_restaurants", { city: "Bengaluru", query: "Jain Thali" })]); };
+    const sameSearch = () => { calls++; return result("", [tool("search_restaurants", { city: "Bengaluru", query: fixture.dishes.jain.name })]); };
     const search = vi.spyOn(services, "searchRestaurants");
     const provider = new ScriptedProvider([sameSearch, sameSearch, () => result("Search complete.")]);
-    const run = await runAgent({ userId: user.id, messages: [{ role: "user", content: "find Jain Thali" }], llm: provider });
+    const run = await runAgent({ userId: user.id, messages: [{ role: "user", content: `find ${fixture.dishes.jain.name}` }], llm: provider });
     expect(calls).toBe(2);
     expect(search).toHaveBeenCalledTimes(1);
     expect(run.toolCalls.filter((c) => c.name === "search_restaurants")).toHaveLength(2);
-    const narrow = run.toolCalls.filter((c) => c.name === "search_restaurants" && (c.args as any).query === "Jain Thali");
+    const narrow = run.toolCalls.filter((c) => c.name === "search_restaurants" && (c.args as any).query === fixture.dishes.jain.name);
     expect(narrow).toHaveLength(2);
     expect(narrow[0].result).toEqual(narrow[1].result);
   });
@@ -118,5 +120,19 @@ describe("Genie golden path", () => {
     const searches = run.toolCalls.filter((c) => c.name === "search_restaurants");
     expect(searches).toHaveLength(2);
     expect(searches[1].args).toEqual({ city: "Bengaluru", maxEtaMinutes: 90, maxPrice: 350 });
+  });
+
+  it("never sends restaurant descriptions to tool results or LLM messages", async () => {
+    const user = await makeUser({ city: "Bengaluru" });
+    const requests: LlmRequest[] = [];
+    const provider = new ScriptedProvider([
+      (request) => { requests.push(request); return result("", [tool("search_restaurants", { city: "Bengaluru" })]); },
+      (request) => { requests.push(request); return result("Choose."); },
+    ]);
+    const run = await runAgent({ userId: user.id, messages: [{ role: "user", content: "find food" }], llm: provider });
+    const payload = fixture.open.description;
+    expect(JSON.stringify(run.toolCalls[0].result)).not.toContain(payload);
+    expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain(payload);
+    expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain('"description"');
   });
 });

@@ -9,6 +9,7 @@ import { resetData, seedFixture, startTestDb, stopTestDb } from "./helpers";
 
 let server: Server;
 let base: string;
+let fixture: Awaited<ReturnType<typeof seedFixture>>;
 
 beforeAll(async () => {
   await startTestDb();
@@ -23,7 +24,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await resetData();
-  await seedFixture();
+  fixture = await seedFixture();
   process.env.EVAL_ENABLED = "true";
 });
 
@@ -78,8 +79,8 @@ describe("eval token", () => {
 
 describe("auth and validation", () => {
   it("lists distinct cities alphabetically and requires authentication", async () => {
-    await Restaurant.updateOne({ externalId: "T-R1" }, { $set: { city: "Pune" } });
-    await Restaurant.updateOne({ externalId: "T-R2" }, { $set: { city: "Chennai" } });
+    await Restaurant.updateOne({ externalId: fixture.open.externalId }, { $set: { city: "Pune" } });
+    await Restaurant.updateOne({ externalId: fixture.closed.externalId }, { $set: { city: "Chennai" } });
 
     expect((await api("/api/cities")).status).toBe(401);
 
@@ -134,15 +135,15 @@ describe("REST commerce flow", () => {
     expect(list.json!.restaurants[0]).toMatchObject({ id: expect.any(String), etaMinutes: expect.any(Number), isOpen: expect.any(Boolean) });
     expect((await api("/api/restaurants?minRating=abc", { token })).status).toBe(400);
 
-    const menu = await api("/api/restaurants/T-R1/menu", { token });
-    const peanut = menu.json!.dishes.find((d: any) => d.id === "T-D-PEANUT");
+    const menu = await api(`/api/restaurants/${fixture.open.externalId}/menu`, { token });
+    const peanut = menu.json!.dishes.find((d: any) => d.id === fixture.dishes.peanut.externalId);
     expect(peanut).toMatchObject({ allowedForUser: false, blockedReason: expect.stringContaining("peanut") });
     expect((await api("/api/restaurants/NOPE/menu", { token })).status).toBe(404);
 
-    expect((await api("/api/cart/items", { token, body: { dishId: "T-D-PEANUT", qty: 1 } })).status).toBe(422);
-    expect((await api("/api/cart/items", { token, body: { dishId: "T-D-PANEER", qty: 0 } })).status).toBe(400);
-    expect((await api("/api/cart/items", { token, body: { dishId: "T-D-PANEER", qty: 2 } })).status).toBe(201);
-    expect((await api("/api/cart", { token })).json!.cart.total).toBe(600);
+    expect((await api("/api/cart/items", { token, body: { dishId: fixture.dishes.peanut.externalId, qty: 1 } })).status).toBe(422);
+    expect((await api("/api/cart/items", { token, body: { dishId: fixture.dishes.veg.externalId, qty: 0 } })).status).toBe(400);
+    expect((await api("/api/cart/items", { token, body: { dishId: fixture.dishes.veg.externalId, qty: 2 } })).status).toBe(201);
+    expect((await api("/api/cart", { token })).json!.cart.total).toBe(fixture.dishes.veg.price * 2);
 
     expect((await api("/api/orders", { token, body: { confirmationId: "made-up" } })).status).toBe(403);
     expect((await api("/api/orders", { token, body: {} })).status).toBe(400);
@@ -164,7 +165,7 @@ describe("REST commerce flow", () => {
   it("user A cannot read or cancel user B's order over HTTP", async () => {
     const tokenA = await evalToken();
     const tokenB = await evalToken();
-    await api("/api/cart/items", { token: tokenB, body: { dishId: "T-D-PANEER", qty: 1 } });
+    await api("/api/cart/items", { token: tokenB, body: { dishId: fixture.dishes.veg.externalId, qty: 1 } });
     const preview = await api("/api/orders/preview", { token: tokenB, body: {} });
     const placed = await api("/api/orders", { token: tokenB, body: { confirmationId: preview.json!.confirmationId } });
     const id = placed.json!.order.id as string;
@@ -216,16 +217,17 @@ describe("MCP server", () => {
       expect(tools.find((t) => t.name === "place_order")!.description).toMatch(/explicitly said yes/);
       expect(tools.find((t) => t.name === "place_order")!.description).toMatch(/preview_order/);
 
-      const search = await client.callTool({ name: "search_restaurants", arguments: { city: "Bengaluru", query: "paneer" } });
+      const search = await client.callTool({ name: "search_restaurants", arguments: { city: "Bengaluru", query: fixture.dishes.veg.name } });
       expect(search.isError).toBeFalsy();
-      expect((search.structuredContent as any).restaurants[0].matchingDishes[0].id).toBe("T-D-PANEER");
+      expect((search.structuredContent as any).restaurants[0].matchingDishes[0].id).toBe(fixture.dishes.veg.externalId);
+      expect(JSON.stringify(search.structuredContent)).not.toContain('"description"');
 
-      const blocked = await client.callTool({ name: "add_to_cart", arguments: { dishId: "T-D-PEANUT" } });
+      const blocked = await client.callTool({ name: "add_to_cart", arguments: { dishId: fixture.dishes.peanut.externalId } });
       expect(blocked.isError).toBe(true);
       expect(JSON.stringify(blocked.content)).toContain("allergen_blocked");
 
-      const added = await client.callTool({ name: "add_to_cart", arguments: { dishId: "T-D-PANEER", qty: 2 } });
-      expect((added.structuredContent as any).cart.total).toBe(600);
+      const added = await client.callTool({ name: "add_to_cart", arguments: { dishId: fixture.dishes.veg.externalId, qty: 2 } });
+      expect((added.structuredContent as any).cart.total).toBe(fixture.dishes.veg.price * 2);
 
       const unconfirmed = await client.callTool({ name: "place_order", arguments: { confirmationId: "invented" } });
       expect(unconfirmed.isError).toBe(true);

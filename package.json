@@ -6,6 +6,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "seed": "tsx scripts/seed.ts",
+    "reset-test-data": "tsx scripts/reset-test-data.ts",
     "eval": "tsx scripts/eval.ts",
     "smoke": "tsx scripts/smoke.ts",
     "models": "tsx scripts/list-models.ts",

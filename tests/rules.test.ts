@@ -27,6 +27,13 @@ describe("allergen blocking", () => {
     expect(allergenConflicts(["TREE_NUT"], ["tree nut"])).toEqual(["tree_nut"]);
   });
 
+  it("blocks egg dishes from an egg allergen without relying on an allergen tag", () => {
+    const egg = dish({ isEggetarian: true, allergens: [] });
+    const veg = dish({ isVeg: true, isEggetarian: true, allergens: [] });
+    expect(checkDish(egg, open, { diet: "nonveg", allergens: ["Egg"] })?.code).toBe("allergen");
+    expect(checkDish(veg, open, { diet: "nonveg", allergens: ["egg"] })).toBeNull();
+  });
+
   it("allows a dish with no overlap and marks access flags", () => {
     expect(checkDish(dish({ allergens: ["dairy"] }), open, { diet: "nonveg", allergens: ["peanut"] })).toBeNull();
     const blocked = dishAccess(dish({ allergens: ["soy"] }), open, { diet: "nonveg", allergens: ["soy"] });
@@ -45,6 +52,7 @@ describe("diet blocking", () => {
   it("jain users only get isJain dishes", () => {
     expect(checkDish(dish({ isVeg: true, isJain: false }), open, profile("jain"))?.code).toBe("diet");
     expect(checkDish(dish({ isVeg: true, isJain: true }), open, profile("jain"))).toBeNull();
+    expect(checkDish(dish({ isVeg: false, isJain: true }), open, profile("jain"))?.code).toBe("diet");
   });
   it("eggetarian users get isVeg or isEggetarian dishes", () => {
     expect(checkDish(dish({ isVeg: true }), open, profile("eggetarian"))).toBeNull();

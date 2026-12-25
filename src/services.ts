@@ -23,6 +23,7 @@ import {
   type IOrder,
   type IRestaurant,
   type IUser,
+  type LatLng,
   type UserProfile,
 } from "./db";
 import { AppError, conflict, forbidden, notFound, unauthorized, unprocessable } from "./errors";
@@ -46,6 +47,25 @@ const normalizeCity = (city: string | undefined): string | undefined => {
   if (!value) return undefined;
   return value.toLowerCase() === "bangalore" ? "Bengaluru" : value;
 };
+
+async function cityCentre(city: string | undefined): Promise<LatLng | null> {
+  const normalized = normalizeCity(city);
+  if (!normalized) return null;
+  const rows = await Restaurant.find(
+    { city: new RegExp(`^${escapeRegex(normalized)}$`, "i") },
+    { location: 1 },
+  ).lean();
+  if (rows.length === 0) return null;
+  return {
+    lat: rows.reduce((sum, row) => sum + row.location.lat, 0) / rows.length,
+    lng: rows.reduce((sum, row) => sum + row.location.lng, 0) / rows.length,
+  };
+}
+
+async function etaOriginForProfile(profile: UserProfile): Promise<{ origin: LatLng | null; etaOrigin: "profile" | "city_centre" }> {
+  if (profile.location) return { origin: profile.location, etaOrigin: "profile" };
+  return { origin: await cityCentre(profile.city), etaOrigin: "city_centre" };
+}
 
 /* ----------------------------- Input schemas ---------------------------- */
 
@@ -159,6 +179,7 @@ export interface PreviewOut {
   items: CartLineOut[];
   total: number;
   etaMinutes: number;
+  etaOrigin: "profile" | "city_centre";
   requiresHighValueConfirmation: boolean;
   highValueThreshold: number;
   overProfileBudget: boolean;
@@ -190,7 +211,7 @@ export interface PublicUser {
 
 type Lean<T> = T & { _id: Types.ObjectId };
 
-const restaurantOut = (r: Lean<IRestaurant>, profile: UserProfile): RestaurantOut => ({
+const restaurantOut = (r: Lean<IRestaurant>, origin: LatLng | null): RestaurantOut => ({
   id: r.externalId,
   name: r.name,
   cuisines: r.cuisines,
@@ -199,7 +220,7 @@ const restaurantOut = (r: Lean<IRestaurant>, profile: UserProfile): RestaurantOu
   rating: r.rating,
   isOpen: r.isOpen,
   prepTimeMinutes: r.prepTimeMinutes,
-  etaMinutes: computeEta(r.prepTimeMinutes, profile.location, r.location),
+  etaMinutes: computeEta(r.prepTimeMinutes, origin, r.location),
   description: truncate(r.description, DESCRIPTION_LIMIT),
 });
 
@@ -338,6 +359,7 @@ export async function searchRestaurants(userId: string, f: SearchFilters): Promi
   if (f.minRating !== undefined) filter.rating = { $gte: f.minRating };
 
   const candidates = await Restaurant.find(filter).sort({ rating: -1 }).limit(500).lean();
+  const origin = profile.location ?? await cityCentre(city ?? undefined);
 
   const clauses: Array<Record<string, unknown>> = [];
   if (f.minPrice !== undefined || f.maxPrice !== undefined) {
@@ -382,7 +404,7 @@ export async function searchRestaurants(userId: string, f: SearchFilters): Promi
 
   const rows = candidates
     .filter((r) => !dishMode || dishesByRestaurant.has(String(r._id)))
-    .map((r) => ({ r, out: restaurantOut(r, profile) }))
+    .map((r) => ({ r, out: restaurantOut(r, origin) }))
     .filter(({ out }) => f.maxEtaMinutes === undefined || out.etaMinutes <= f.maxEtaMinutes)
     .sort((a, b) => Number(b.out.isOpen) - Number(a.out.isOpen) || b.out.rating - a.out.rating || a.out.etaMinutes - b.out.etaMinutes)
     .slice(0, limit);
@@ -402,7 +424,8 @@ export async function getMenu(userId: string, restaurantId: string): Promise<{ r
   const restaurant = await Restaurant.findOne({ externalId: restaurantId }).lean();
   if (!restaurant) throw notFound(`Restaurant ${restaurantId} not found.`, "restaurant_not_found");
   const dishes = await Dish.find({ restaurant: restaurant._id }).sort({ externalId: 1 }).lean();
-  return { restaurant: restaurantOut(restaurant, profile), dishes: dishes.map((d) => dishOut(d, restaurant, profile)) };
+  const origin = profile.location ?? await cityCentre(restaurant.city);
+  return { restaurant: restaurantOut(restaurant, origin), dishes: dishes.map((d) => dishOut(d, restaurant, profile)) };
 }
 
 /* ---------------------------------- Cart -------------------------------- */
@@ -529,6 +552,9 @@ export async function previewOrder(userId: string, opts: { acknowledgeHighValue?
   if (!restaurant) throw notFound("Restaurant not found.", "restaurant_not_found");
 
   await assertCartOrderable(cart, restaurant, profile);
+  const dishes = await Dish.find({ _id: { $in: cart.items.map((i) => i.dish) } }).lean();
+  const maxPrepMinutes = Math.max(...dishes.map((d) => d.prepTimeMinutes));
+  const { origin, etaOrigin } = await etaOriginForProfile(profile);
 
   const total = cartTotal(cart.items);
   const acknowledged = opts.acknowledgeHighValue === true;
@@ -551,7 +577,8 @@ export async function previewOrder(userId: string, opts: { acknowledgeHighValue?
     restaurantName: restaurant.name,
     items: await lines(cart.items),
     total,
-    etaMinutes: computeEta(restaurant.prepTimeMinutes, profile.location, restaurant.location),
+    etaMinutes: computeEta(maxPrepMinutes, origin, restaurant.location),
+    etaOrigin,
     requiresHighValueConfirmation: needsAck,
     highValueThreshold: HIGH_VALUE_THRESHOLD,
     overProfileBudget: total > profile.budget,
@@ -639,6 +666,9 @@ export async function placeOrder(userId: string, confirmationId: string): Promis
   if (!claimed) throw conflict("confirmation_used", "This confirmation was already used or has just expired.");
 
   // 5. Create the order, then clear the cart. If creation fails, release the claim.
+  const dishes = await Dish.find({ _id: { $in: cart.items.map((i) => i.dish) } }).lean();
+  const maxPrepMinutes = Math.max(...dishes.map((d) => d.prepTimeMinutes));
+  const { origin } = await etaOriginForProfile(profile);
   let order;
   try {
     order = await Order.create({
@@ -646,7 +676,7 @@ export async function placeOrder(userId: string, confirmationId: string): Promis
       restaurant: restaurant._id,
       items: cart.items.map((i) => ({ dish: i.dish, name: i.name, price: i.price, qty: i.qty })),
       total,
-      etaMinutes: computeEta(restaurant.prepTimeMinutes, profile.location, restaurant.location),
+      etaMinutes: computeEta(maxPrepMinutes, origin, restaurant.location),
       placedAt: now,
       cancelledAt: null,
       confirmationId,

@@ -54,7 +54,7 @@ export function dietViolation(diet: Diet, dish: Pick<DishLike, "isVeg" | "isJain
     case "veg":
       return dish.isVeg ? null : "This dish is not vegetarian and your diet is vegetarian.";
     case "jain":
-      return dish.isJain ? null : "This dish is not Jain-friendly and your diet is Jain.";
+      return dish.isJain && dish.isVeg ? null : "This dish is not vegetarian and Jain-friendly.";
     case "eggetarian":
       return dish.isVeg || dish.isEggetarian ? null : "This dish contains meat or fish and your diet is eggetarian.";
     case "nonveg":
@@ -72,8 +72,11 @@ export function checkDish(dish: DishLike, restaurant: RestaurantLike, profile: P
     return { code: "dish_unavailable", message: "This dish is currently unavailable." };
   }
   const hits = allergenConflicts(dish.allergens, profile.allergens);
-  if (hits.length > 0) {
-    return { code: "allergen", message: `Contains ${hits.join(", ")}, which is on your allergen list.` };
+  const profileAllergens = new Set(profile.allergens.map(normalizeAllergen));
+  const eggDish = dish.isEggetarian && !dish.isVeg;
+  if (hits.length > 0 || (profileAllergens.has("egg") && eggDish)) {
+    const conflicts = hits.length > 0 ? hits : ["egg"];
+    return { code: "allergen", message: `Contains ${conflicts.join(", ")}, which is on your allergen list.` };
   }
   const diet = dietViolation(profile.diet, dish);
   if (diet) return { code: "diet", message: diet };

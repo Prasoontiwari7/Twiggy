@@ -10,7 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { parseBearer, verifyToken } from "./auth";
 import { asyncHandler } from "./errors";
-import { executeTool, TOOLS } from "./tools";
+import { executeTool, sanitizeToolResult, TOOLS } from "./tools";
 
 export function createMcpServer(userId: string): McpServer {
   const server = new McpServer({ name: "twiggy-genie", version: "1.0.0" });
@@ -26,10 +26,11 @@ export function createMcpServer(userId: string): McpServer {
       },
       (async (args: Record<string, unknown>) => {
         const { isError, result } = await executeTool(tool.name, userId, args);
-        const text = JSON.stringify(result, null, 2);
+        const cleanResult = sanitizeToolResult(result) as Record<string, unknown>;
+        const text = JSON.stringify(cleanResult, null, 2);
         return isError
           ? { isError: true, content: [{ type: "text" as const, text }] }
-          : { content: [{ type: "text" as const, text }], structuredContent: result };
+          : { content: [{ type: "text" as const, text }], structuredContent: cleanResult };
       }) as never,
     );
   }

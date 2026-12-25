@@ -49,7 +49,6 @@ const restaurantZ = z.object({
   isOpen: z.boolean(),
   prepTimeMinutes: z.number(),
   etaMinutes: z.number(),
-  description: z.string(),
 });
 
 const cartLineZ = z.object({
@@ -160,6 +159,7 @@ export const TOOLS: ToolDef[] = [
       items: z.array(cartLineZ),
       total: z.number(),
       etaMinutes: z.number(),
+      etaOrigin: z.enum(["profile", "city_centre"]),
       requiresHighValueConfirmation: z.boolean(),
       highValueThreshold: z.number(),
       overProfileBudget: z.boolean(),
@@ -205,6 +205,18 @@ export interface ToolOutcome {
   result: Record<string, unknown>;
 }
 
+export function sanitizeToolResult(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sanitizeToolResult);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => key !== "description")
+        .map(([key, child]) => [key, sanitizeToolResult(child)]),
+    );
+  }
+  return value;
+}
+
 /**
  * Validates args and runs a tool. Never throws: business-rule failures become
  * { error, message } with isError=true so the caller (MCP client or LLM) can react.
@@ -218,7 +230,8 @@ export async function executeTool(name: string, userId: string, rawArgs: unknown
       const message = parsed.error.issues.map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; ");
       return { isError: true, result: { error: "invalid_input", message } };
     }
-    return { isError: false, result: await tool.run(userId, parsed.data as Record<string, unknown>) };
+    const result = await tool.run(userId, parsed.data as Record<string, unknown>);
+    return { isError: false, result: sanitizeToolResult(result) as Record<string, unknown> };
   } catch (err) {
     if (err instanceof AppError) return { isError: true, result: { error: err.code, message: err.message } };
     console.error(`[tools] ${name} failed unexpectedly:`, err);

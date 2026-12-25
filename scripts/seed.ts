@@ -10,7 +10,7 @@
  *   dishes:      id -> externalId, restaurant_id -> restaurant (ObjectId ref), name,
  *                veg_type "veg" -> isVeg, veg_type "egg" -> isEggetarian,
  *                jain_friendly -> isJain, spice_level -> spiceLevel,
- *                allergens (lower-cased), price, prep_minutes -> prepTimeMinutes, rating
+ *                allergens (normalised), price, prep_minutes -> prepTimeMinutes, rating
  *     defaults:  available = true, description = "", category = "" (not in the dataset)
  *
  * Restaurant descriptions may contain prompt injections; they are stored verbatim as inert text.
@@ -32,7 +32,10 @@ const restaurantRow = z.object({
   lng: z.number(),
   rating: z.number(),
   open_hours: z.string(),
-  is_open: z.boolean(),
+  is_open: z.preprocess(
+    (value) => (typeof value === "string" ? value.toLowerCase() : value),
+    z.union([z.boolean(), z.enum(["true", "false"]).transform((value) => value === "true")]),
+  ),
   price_band: z.number(),
 });
 
@@ -54,9 +57,22 @@ const readJson = <T>(file: string, schema: z.ZodType<T>): T[] => {
   return z.array(schema).parse(raw);
 };
 
+const median = (values: number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
 export async function seedDatabase(): Promise<{ restaurants: number; dishes: number }> {
   const restaurants = readJson("restaurants.json", restaurantRow);
   const dishes = readJson("dishes.json", dishRow);
+  if (restaurants.length !== 120 || dishes.length !== 3000) {
+    throw new Error(
+      `Official dataset count mismatch: expected 120 restaurants and 3000 dishes, received ${restaurants.length} restaurants and ${dishes.length} dishes.`,
+    );
+  }
 
   const dishesByRestaurant = new Map<string, z.infer<typeof dishRow>[]>();
   for (const d of dishes) {
@@ -68,7 +84,7 @@ export async function seedDatabase(): Promise<{ restaurants: number; dishes: num
   await Restaurant.bulkWrite(
     restaurants.map((r) => {
       const own = dishesByRestaurant.get(r.id) ?? [];
-      const prep = own.length ? Math.round(own.reduce((s, d) => s + d.prep_minutes, 0) / own.length) : 20;
+      const prep = own.length ? Math.round(median(own.map((d) => d.prep_minutes))) : 20;
       return {
         updateOne: {
           filter: { externalId: r.id },
@@ -114,7 +130,7 @@ export async function seedDatabase(): Promise<{ restaurants: number; dishes: num
               price: d.price,
               isVeg: d.veg_type === "veg",
               isJain: d.jain_friendly,
-              isEggetarian: d.veg_type === "egg",
+              isEggetarian: d.veg_type !== "nonveg",
               spiceLevel: d.spice_level,
               allergens: d.allergens.map(normalizeAllergen),
               prepTimeMinutes: d.prep_minutes,
@@ -127,6 +143,11 @@ export async function seedDatabase(): Promise<{ restaurants: number; dishes: num
       };
     }),
   );
+
+  const restaurantIds = restaurants.map((r) => r.id);
+  const dishIds = dishes.map((d) => d.id);
+  await Dish.deleteMany({ externalId: { $nin: dishIds } });
+  await Restaurant.deleteMany({ externalId: { $nin: restaurantIds } });
 
   return { restaurants: restaurants.length, dishes: dishes.length };
 }

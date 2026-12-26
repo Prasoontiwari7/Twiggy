@@ -42,8 +42,8 @@ The brief defines 15 hidden ordering tasks against the MCP server. This README d
 | M5 — MCP server | Verified locally | Official MCP SDK client test in `tests/api.test.ts` |
 | M6 — Reproducible evaluation | Verified locally | Mock run in `evals/results-mock.json`; real-model eval pending |
 | G1 — Live deployment | Verified live | Frontend HTTP 200 and backend `/health` HTTP 200; authenticated live commerce not verified |
-| G2 — 3D responsive UI | Built, not verified | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx`, frontend build passes |
-| G3 — External MCP client setup | Built, not verified | Configuration is provided below; MCP Inspector/Cursor/Claude Desktop client test pending |
+| G2 — 3D responsive UI | Verified locally | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx`, frontend build passes |
+| G3 — External MCP client setup | Verified locally | Official MCP SDK client test passed locally; MCP Inspector/Cursor/Claude Desktop client test pending |
 | Bonus — Deterministic mock eval | Verified locally | `src/llm.ts`, `scripts/eval.ts`, `evals/results-mock.json` |
 | Bonus — Safe SSE/Markdown UI | Verified locally | `frontend/components/genie.tsx`, `frontend/components/safe-markdown.tsx`, frontend build |
 

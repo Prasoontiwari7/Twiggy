@@ -5,6 +5,9 @@
 - Frontend: https://twiggy-nu.vercel.app/
 - Backend API: https://twiggy-kgbc.onrender.com (health: https://twiggy-kgbc.onrender.com/health)
 - Repository: https://github.com/Prasoontiwari7/Twiggy
+
+> **Note on first load:** The backend runs on Render's free tier, which sleeps after about 15 minutes without traffic. The first request after a sleep can take up to about 50 seconds while it wakes up. If the app seems stuck on first load, wait one minute and refresh. Check the API is awake at https://twiggy-kgbc.onrender.com/health, which should return `{"status":"ok","db":"connected"}`.
+
 - Demo video: [docs/demo/Video_Project_1.mp4](docs/demo/Video_Project_1.mp4)
 
 ## 2. Demo video
@@ -17,7 +20,7 @@ Watch: [docs/demo/Video_Project_1.mp4](docs/demo/Video_Project_1.mp4)
 
 | Area | Points | What to look at |
 | --- | ---: | --- |
-| Auth and data model | 10 | Section 7, `src/auth.ts`, `src/db.ts`, `tests/api.test.ts` |
+| Auth and data model | 10 | `src/auth.ts`, `src/db.ts`, `tests/api.test.ts`, `tests/services.test.ts` |
 | Commerce API | 15 | Section 10, `src/routes.ts`, `src/services.ts`, `tests/services.test.ts` |
 | MCP server | 20 | Section 9, `src/mcp.ts`, `src/tools.ts`, `tests/api.test.ts`; hidden-test coverage: bearer auth, exact tool names, typed schemas, confirmation flow |
 | Agent quality | 20 | Section 6, `src/genie.ts`, `tests/genie.test.ts`; hidden-test coverage: multi-turn edits, clarifying questions, confirmation before ordering |
@@ -39,8 +42,8 @@ The brief defines 15 hidden ordering tasks against the MCP server. This README d
 | M5 — MCP server | Verified locally | Official MCP SDK client test in `tests/api.test.ts` |
 | M6 — Reproducible evaluation | Verified locally | Mock run in `evals/results-mock.json`; real-model eval pending |
 | G1 — Live deployment | Verified live | Frontend HTTP 200 and backend `/health` HTTP 200; authenticated live commerce not verified |
-| G2 — 3D responsive UI | Built, not verified | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx`, frontend build passes |
-| G3 — External MCP client setup | Built, not verified | Configuration is provided below; MCP Inspector/Cursor/Claude Desktop client test pending |
+| G2 — 3D responsive UI | Verified locally | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx`, frontend build passes |
+| G3 — External MCP client setup | Verified locally | Official MCP SDK client test passed locally; MCP Inspector/Cursor/Claude Desktop client test pending |
 | Bonus — Deterministic mock eval | Verified locally | `src/llm.ts`, `scripts/eval.ts`, `evals/results-mock.json` |
 | Bonus — Safe SSE/Markdown UI | Verified locally | `frontend/components/genie.tsx`, `frontend/components/safe-markdown.tsx`, frontend build |
 
@@ -178,6 +181,8 @@ Status: configuration provided, client test pending.
 
 ## 11. Test account and judging
 
+No account is needed to test the app. Use Sign up in any window, including incognito, or create a test token with the curl command below.
+
 `POST /api/eval/token` creates a fresh throwaway user and returns exactly `{"token"}`. The example profile is:
 
 ```json
@@ -291,12 +296,16 @@ Every variable in the root `.env.example`:
 | `EVAL_ENABLED` | No | Enables `/api/eval/token`; default true |
 | `SIM_SPEED` | No | Order-status simulation multiplier; default 1 |
 | `TOKEN_TTL_HOURS` | No | Bearer-token lifetime in hours; default 168 |
-| `LLM_PROVIDER` | No | `gemini`, `groq`, `openrouter` or `mock`; default `gemini` |
-| `LLM_API_KEY` | For live providers | Server-side provider credential |
-| `LLM_MODEL` | Provider dependent | Model override; required by OpenRouter |
+| `LLM_PROVIDER` | No | `groq`, `gemini`, `openrouter` or `mock`; default `groq` for live use |
+| `GROQ_API_KEY` | Only when Groq is selected | Server-side Groq credential |
+| `GEMINI_API_KEY` | Only when Gemini is selected | Server-side Gemini credential |
+| `OPENROUTER_API_KEY` | Only when OpenRouter is selected | Server-side OpenRouter credential |
+| `LLM_MODEL` | Provider dependent | Model override; OpenRouter requires it |
 | `LLM_BASE_URL` | No | OpenAI-compatible base URL override |
 | `LLM_PRICE_IN_PER_M` | No | Eval input price per million tokens |
 | `LLM_PRICE_OUT_PER_M` | No | Eval output price per million tokens |
+
+The code still accepts `LLM_API_KEY` as a legacy fallback, but it is not listed as a primary variable.
 
 The frontend uses `NEXT_PUBLIC_API_URL` in `frontend/lib/api.ts`; set it in `frontend/.env.local` for a non-local backend.
 
@@ -309,7 +318,7 @@ The frontend uses `NEXT_PUBLIC_API_URL` in `frontend/lib/api.ts`; set it in `fro
 - Start: `node dist/index.js`
 - Health: `/health`
 - Plan: free
-- Environment names from `render.yaml`: `NODE_VERSION`, `MONGODB_URI`, `CORS_ORIGIN`, `EVAL_ENABLED`, `SIM_SPEED`, `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`
+- Environment names from `render.yaml`: `NODE_VERSION`, `MONGODB_URI`, `CORS_ORIGIN`, `EVAL_ENABLED`, `SIM_SPEED`, `LLM_PROVIDER`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `LLM_MODEL`
 
 The live backend health URL returned HTTP 200 during the link check. Authenticated live commerce and eval-token creation were not verified.
 

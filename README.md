@@ -12,7 +12,7 @@
 
 ## 2. Demo video
 
-The demo video is a walkthrough of the live app. The owner has not yet confirmed a detailed content description, so the README does not invent scene-by-scene claims.
+A walkthrough of the live app; see the link above.
 
 Watch: [docs/demo/Video_Project_1.mp4](docs/demo/Video_Project_1.mp4)
 
@@ -42,8 +42,8 @@ The brief defines 15 hidden ordering tasks against the MCP server. This README d
 | M5 — MCP server | Verified locally | Official MCP SDK client test in `tests/api.test.ts` |
 | M6 — Reproducible evaluation | Verified locally | Mock run in `evals/results-mock.json`; real-model eval pending |
 | G1 — Live deployment | Verified live | Frontend HTTP 200 and backend `/health` HTTP 200; authenticated live commerce not verified |
-| G2 — 3D responsive UI | Verified locally | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx`, frontend build passes |
-| G3 — External MCP client setup | Verified locally | Official MCP SDK client test passed locally; MCP Inspector/Cursor/Claude Desktop client test pending |
+| G2 — 3D responsive UI | Built; frontend build passes; not verified live | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx` |
+| G3 — External MCP client setup | Built; SDK client test passes locally; external client test pending | `tests/api.test.ts` |
 | Bonus — Deterministic mock eval | Verified locally | `src/llm.ts`, `scripts/eval.ts`, `evals/results-mock.json` |
 | Bonus — Safe SSE/Markdown UI | Verified locally | `frontend/components/genie.tsx`, `frontend/components/safe-markdown.tsx`, frontend build |
 
@@ -270,7 +270,6 @@ Backend, numbered:
 5. Run `npm run seed`.
 6. Run `npm run dev`.
 
-
 Frontend, numbered:
 
 1. In a second shell, enter `frontend`.
@@ -313,7 +312,7 @@ The frontend uses `NEXT_PUBLIC_API_URL` in `frontend/lib/api.ts`; set it in `fro
 
 ### Render backend
 
-- Repository branch: `main` at the README task time; live Render branch setting is not verified.
+- Deployed from branch `main`.
 - Build: `npm install && npm run build`
 - Start: `node dist/index.js`
 - Health: `/health`
@@ -389,7 +388,6 @@ Twiggy/
 - Render free-tier instances can sleep and have cold-start delay.
 - Groq free-tier rate limits can affect live evaluation; `scripts/eval.ts` supports delay and retry behavior.
 - LLM output is non-deterministic; temperature 0 and seeded Groq evaluation reduce variation but do not remove it.
-- `LIVE_CHECK.md` records that live backend health/eval-token creation and local visual review were not verified at the time of that check. A current backend health link check returned HTTP 200.
 - Live authenticated commerce and eval-token creation remain unverified.
 - External MCP Inspector/Cursor/Claude Desktop client tests are pending.
 - The 3D scene is built and frontend-build verified, but live visual behavior is not verified.

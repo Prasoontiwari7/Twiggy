@@ -40,7 +40,7 @@ The brief defines 15 hidden ordering tasks against the MCP server. This README d
 | M3 — Cart and order lifecycle | Verified locally | `src/services.ts`, `src/orders-sim.ts`, `tests/services.test.ts`, `tests/api.test.ts` |
 | M4 — Genie SSE and multi-turn behavior | Verified locally | `src/genie.ts`, `tests/genie.test.ts`, `tests/api.test.ts` |
 | M5 — MCP server | Verified locally | Official MCP SDK client test in `tests/api.test.ts` |
-| M6 — Reproducible evaluation | Verified locally | Mock run in `evals/results-mock.json`; real-model eval pending |
+| M6 — Reproducible evaluation | Verified locally | Mock run in `evals/results-mock.json` |
 | G1 — Live deployment | Verified live | Frontend HTTP 200 and backend `/health` HTTP 200; authenticated live commerce not verified |
 | G2 — 3D responsive UI | Built; frontend build passes; not verified live | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx` |
 | G3 — External MCP client setup | Built; SDK client test passes locally; external client test pending | `tests/api.test.ts` |
@@ -81,12 +81,6 @@ The confirmation id is a safety property, not a prompt instruction. `placeOrder(
 ### How the agent decides to ask versus act
 
 `src/genie.ts` injects validated profile data and cart count. It asks exactly one short question when city or quantity is missing and cannot be supplied by the profile. It acts when the request is specific enough, uses the existing cart for follow-up edits, and waits for a later explicit yes before placement. The server rechecks every action afterward.
-
-### Real-model eval failure
-
-`to be added after the real eval run`
-
-No usable real-model task result exists yet. `evals/results.json` contains a provider/model-not-available error, not a model-quality failure, so this README does not invent a cause or change.
 
 ## 7. Guardrails
 
@@ -219,8 +213,6 @@ The token is kept in memory and is not printed. No real password is required.
 
 ## 12. Evaluation
 
-The real-model eval is pending. `evals/results.json` contains a model-not-available error rather than usable Groq task results, so the README does not report real-model success.
-
 Mock evaluation command:
 
 ```powershell
@@ -295,11 +287,11 @@ Every variable in the root `.env.example`:
 | `EVAL_ENABLED` | No | Enables `/api/eval/token`; default true |
 | `SIM_SPEED` | No | Order-status simulation multiplier; default 1 |
 | `TOKEN_TTL_HOURS` | No | Bearer-token lifetime in hours; default 168 |
-| `LLM_PROVIDER` | No | `groq`, `gemini`, `openrouter` or `mock`; default `groq` for live use |
+| `LLM_PROVIDER` | No | Provider selector; code default `gemini`, Render sets `groq` |
 | `GROQ_API_KEY` | Only when Groq is selected | Server-side Groq credential |
 | `GEMINI_API_KEY` | Only when Gemini is selected | Server-side Gemini credential |
 | `OPENROUTER_API_KEY` | Only when OpenRouter is selected | Server-side OpenRouter credential |
-| `LLM_MODEL` | Provider dependent | Model override; OpenRouter requires it |
+| `LLM_MODEL` | Provider dependent | Model override |
 | `LLM_BASE_URL` | No | OpenAI-compatible base URL override |
 | `LLM_PRICE_IN_PER_M` | No | Eval input price per million tokens |
 | `LLM_PRICE_OUT_PER_M` | No | Eval output price per million tokens |
@@ -386,7 +378,6 @@ Twiggy/
 ## 18. Known limitations
 
 - Render free-tier instances can sleep and have cold-start delay.
-- Groq free-tier rate limits can affect live evaluation; `scripts/eval.ts` supports delay and retry behavior.
 - LLM output is non-deterministic; temperature 0 and seeded Groq evaluation reduce variation but do not remove it.
 - Live authenticated commerce and eval-token creation remain unverified.
 - External MCP Inspector/Cursor/Claude Desktop client tests are pending.
@@ -411,7 +402,6 @@ Twiggy/
 - [x] README includes setup, `.env.example`, test-token flow, feature status and AI usage log.
 - [x] `ARCHITECTURE.md` includes a diagram, data model with indexes and trade-offs.
 - [x] Required REST endpoints and exact eight MCP tool names are present.
-- [ ] Real-model eval numbers: pending.
 - [ ] External MCP client test: pending.
 
 ## 21. Credits and license

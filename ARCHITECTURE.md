@@ -92,7 +92,7 @@ Raw tokens are never stored: only their SHA-256 hash, so a database leak does no
 
 ## Streaming and the LLM
 
-`llm.ts` talks to Gemini, Groq and OpenRouter through their OpenAI-compatible chat-completions endpoints (streaming, tool calling, `temperature: 0`). One parser handles all three, including Gemini's habit of omitting tool-call ids or reusing indexes. The key is read from the environment on the server and never reaches a client. `LLM_PROVIDER=mock` swaps in a deterministic offline policy used by tests and for smoke-running the eval harness.
+`llm.ts` talks to Gemini, Groq and OpenRouter through their OpenAI-compatible chat-completions endpoints (streaming, tool calling, `temperature: 0`). One parser handles all three, including Gemini's habit of omitting tool-call ids or reusing indexes. Provider keys are read from the environment on the server and never reach a client. `LLM_PROVIDER=mock` swaps in a deterministic offline policy used by tests and for smoke-running the eval harness.
 
 `runAgent()` in `genie.ts` is a plain loop: call the model, execute tool calls through `tools.executeTool` (which validates with zod and converts `AppError` into `{error, message}`), append results, repeat. The HTTP endpoint turns the loop's callbacks into SSE events (`text`, `tool_call`, `tool_result`, `cart`, `error`, `done`); the eval script calls the same function with no-op callbacks.
 

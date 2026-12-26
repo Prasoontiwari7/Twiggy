@@ -20,7 +20,7 @@ Watch: [docs/demo/Video_Project_1.mp4](docs/demo/Video_Project_1.mp4)
 
 | Area | Points | What to look at |
 | --- | ---: | --- |
-| Auth and data model | 10 | Section 7, `src/auth.ts`, `src/db.ts`, `tests/api.test.ts` |
+| Auth and data model | 10 | `src/auth.ts`, `src/db.ts`, `tests/api.test.ts`, `tests/services.test.ts` |
 | Commerce API | 15 | Section 10, `src/routes.ts`, `src/services.ts`, `tests/services.test.ts` |
 | MCP server | 20 | Section 9, `src/mcp.ts`, `src/tools.ts`, `tests/api.test.ts`; hidden-test coverage: bearer auth, exact tool names, typed schemas, confirmation flow |
 | Agent quality | 20 | Section 6, `src/genie.ts`, `tests/genie.test.ts`; hidden-test coverage: multi-turn edits, clarifying questions, confirmation before ordering |
@@ -181,6 +181,8 @@ Status: configuration provided, client test pending.
 
 ## 11. Test account and judging
 
+No account is needed to test the app. Use Sign up in any window, including incognito, or create a test token with the curl command below.
+
 `POST /api/eval/token` creates a fresh throwaway user and returns exactly `{"token"}`. The example profile is:
 
 ```json
@@ -294,12 +296,16 @@ Every variable in the root `.env.example`:
 | `EVAL_ENABLED` | No | Enables `/api/eval/token`; default true |
 | `SIM_SPEED` | No | Order-status simulation multiplier; default 1 |
 | `TOKEN_TTL_HOURS` | No | Bearer-token lifetime in hours; default 168 |
-| `LLM_PROVIDER` | No | `gemini`, `groq`, `openrouter` or `mock`; default `gemini` |
-| `LLM_API_KEY` | For live providers | Server-side provider credential |
-| `LLM_MODEL` | Provider dependent | Model override; required by OpenRouter |
+| `LLM_PROVIDER` | No | `groq`, `gemini`, `openrouter` or `mock`; default `groq` for live use |
+| `GROQ_API_KEY` | Only when Groq is selected | Server-side Groq credential |
+| `GEMINI_API_KEY` | Only when Gemini is selected | Server-side Gemini credential |
+| `OPENROUTER_API_KEY` | Only when OpenRouter is selected | Server-side OpenRouter credential |
+| `LLM_MODEL` | Provider dependent | Model override; OpenRouter requires it |
 | `LLM_BASE_URL` | No | OpenAI-compatible base URL override |
 | `LLM_PRICE_IN_PER_M` | No | Eval input price per million tokens |
 | `LLM_PRICE_OUT_PER_M` | No | Eval output price per million tokens |
+
+The code still accepts `LLM_API_KEY` as a legacy fallback, but it is not listed as a primary variable.
 
 The frontend uses `NEXT_PUBLIC_API_URL` in `frontend/lib/api.ts`; set it in `frontend/.env.local` for a non-local backend.
 
@@ -312,7 +318,7 @@ The frontend uses `NEXT_PUBLIC_API_URL` in `frontend/lib/api.ts`; set it in `fro
 - Start: `node dist/index.js`
 - Health: `/health`
 - Plan: free
-- Environment names from `render.yaml`: `NODE_VERSION`, `MONGODB_URI`, `CORS_ORIGIN`, `EVAL_ENABLED`, `SIM_SPEED`, `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`
+- Environment names from `render.yaml`: `NODE_VERSION`, `MONGODB_URI`, `CORS_ORIGIN`, `EVAL_ENABLED`, `SIM_SPEED`, `LLM_PROVIDER`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `LLM_MODEL`
 
 The live backend health URL returned HTTP 200 during the link check. Authenticated live commerce and eval-token creation were not verified.
 

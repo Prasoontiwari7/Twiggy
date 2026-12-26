@@ -1,223 +1,412 @@
-<<<<<<< HEAD
-# Twiggy
-Twiggy Genie: an AI food-ordering agent over MCP. Order from any MCP-capable assistant or Genie chat, with allergen and diet guardrails, a confirmation step before every order, and an offline eval harness.
-=======
-# Twiggy Genie backend
+# Twiggy Genie
 
-Backend for **Twiggy Genie**, a food-ordering platform. One Express service exposes:
+**A food concierge that finds meals, respects dietary preferences and asks before placing an order.**
 
-- a **REST API** (`/api/...`) for the web app,
-- a remote **MCP server** (`POST /mcp`, Streamable HTTP) so Claude Desktop, Cursor or MCP Inspector can shop on a user's behalf,
-- a **Genie chat endpoint** (`POST /api/genie/chat`) that runs an LLM agent loop and streams Server-Sent Events,
-- an **eval script** (`npm run eval`) that drives the same agent loop over 40 sample intents and reports metrics.
+- Frontend: https://twiggy-nu.vercel.app/
+- Backend API: https://twiggy-kgbc.onrender.com (health: https://twiggy-kgbc.onrender.com/health)
+- Repository: https://github.com/Prasoontiwari7/Twiggy
+- Demo video: [docs/demo/Video_Project_1.mp4](docs/demo/Video_Project_1.mp4)
 
-Stack: TypeScript, Node 20+, Express 4, MongoDB + Mongoose, `@modelcontextprotocol/sdk` (Streamable HTTP), zod, dotenv.
+## 2. Demo video
 
-## Architecture in one minute
+The demo video is a walkthrough of the live app. The owner has not yet confirmed a detailed content description, so the README does not invent scene-by-scene claims.
 
+Watch: [docs/demo/Video_Project_1.mp4](docs/demo/Video_Project_1.mp4)
+
+## 3. Scoring map
+
+| Area | Points | What to look at |
+| --- | ---: | --- |
+| Auth and data model | 10 | Section 7, `src/auth.ts`, `src/db.ts`, `tests/api.test.ts` |
+| Commerce API | 15 | Section 10, `src/routes.ts`, `src/services.ts`, `tests/services.test.ts` |
+| MCP server | 20 | Section 9, `src/mcp.ts`, `src/tools.ts`, `tests/api.test.ts`; hidden-test coverage: bearer auth, exact tool names, typed schemas, confirmation flow |
+| Agent quality | 20 | Section 6, `src/genie.ts`, `tests/genie.test.ts`; hidden-test coverage: multi-turn edits, clarifying questions, confirmation before ordering |
+| Guardrails | 15 | Section 7, `src/rules.ts`, `src/services.ts`, `tests/rules.test.ts`; hidden-test coverage: allergen/diet traps, ₹2,000 budget trap, injected menu text |
+| Evals | 10 | Section 12, `scripts/eval.ts`, `data/intents.json`, `evals/results-mock.json` |
+| Engineering | 10 | Sections 13–18, `ARCHITECTURE.md`, `package.json`, `frontend/package.json`, `tests/` |
+| Bonus | Up to 30 | 3D responsive UI, deterministic mock eval, safe SSE/Markdown UI; live status is shown in the feature table |
+
+The brief defines 15 hidden ordering tasks against the MCP server. This README does not claim that those tasks passed. Local coverage is provided by the official MCP SDK client test and the allergen/diet/budget/injection guardrail tests.
+
+## 4. Feature status
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| M1 — Auth, profiles and data model | Verified locally | `src/auth.ts`, `src/db.ts`, `tests/api.test.ts`, `tests/services.test.ts` |
+| M2 — Catalog search, menu and ETA | Verified locally | `src/services.ts`, `src/routes.ts`, `tests/services.test.ts` |
+| M3 — Cart and order lifecycle | Verified locally | `src/services.ts`, `src/orders-sim.ts`, `tests/services.test.ts`, `tests/api.test.ts` |
+| M4 — Genie SSE and multi-turn behavior | Verified locally | `src/genie.ts`, `tests/genie.test.ts`, `tests/api.test.ts` |
+| M5 — MCP server | Verified locally | Official MCP SDK client test in `tests/api.test.ts` |
+| M6 — Reproducible evaluation | Verified locally | Mock run in `evals/results-mock.json`; real-model eval pending |
+| G1 — Live deployment | Verified live | Frontend HTTP 200 and backend `/health` HTTP 200; authenticated live commerce not verified |
+| G2 — 3D responsive UI | Built, not verified | `frontend/components/scene.tsx`, `frontend/components/bowl-fallback.tsx`, frontend build passes |
+| G3 — External MCP client setup | Built, not verified | Configuration is provided below; MCP Inspector/Cursor/Claude Desktop client test pending |
+| Bonus — Deterministic mock eval | Verified locally | `src/llm.ts`, `scripts/eval.ts`, `evals/results-mock.json` |
+| Bonus — Safe SSE/Markdown UI | Verified locally | `frontend/components/genie.tsx`, `frontend/components/safe-markdown.tsx`, frontend build |
+
+## 5. How it works
+
+1. **Sign up or create a judging token.** A normal account uses signup/login; the public eval-token route creates a fresh throwaway user.
+2. **Set the profile.** Save city, diet, allergens, budget and optional delivery coordinates.
+3. **Search.** Use the Discover page or Genie with city, cuisine, dish words, price, rating and ETA filters.
+4. **Open a menu.** The backend marks each dish as allowed or blocked for the current profile.
+5. **Ask Genie.** The agent uses the eight server tools, shows restaurant/dish choices and keeps the cart visible.
+6. **Preview.** `preview_order` rechecks the cart and profile, returns items, total, ETA and a confirmation id.
+7. **Confirm.** The UI asks for an explicit `yes`; a high-value preview asks for separate approval.
+8. **Place.** `place_order` rechecks the confirmation, cart snapshot, restaurant status and guardrails before creating an order.
+9. **Track and cancel.** Orders progress through simulated statuses; cancellation is allowed only while `PLACED` or `ACCEPTED`.
+
+```mermaid
+flowchart LR
+  Browser[Browser] -->|HTTPS| Frontend[Next.js frontend on Vercel]
+  Frontend -->|REST and SSE| API[Express API on Render]
+  API --> Mongo[(MongoDB Atlas)]
+  API --> Genie[Genie agent]
+  Genie -->|Groq provider| LLM[LLM provider]
+  External[External AI assistant] -->|POST /mcp| MCP[MCP endpoint]
+  MCP --> API
 ```
- REST routes ──┐
- MCP /mcp ─────┼──►  tools.ts / routes.ts  ──►  services.ts  ──►  rules.ts (guardrails)
- Genie (LLM) ──┘                                     │            orders-sim.ts (status from time)
-                                                     ▼
-                                                  db.ts (Mongoose)
-```
 
-- **`services.ts`** holds all commerce logic. Every query is scoped by the authenticated user id. `placeOrder()` is the only code that creates an `Order`, and it requires a valid confirmation from `previewOrder()`.
-- **`rules.ts`** has the guardrails (allergens, diet, availability, closed restaurants, ₹2,000 high-value rule, ETA). Pure functions, no LLM involved.
-- **`tools.ts`** defines the 8 tools once; `mcp.ts` and `genie.ts` both use them.
-- **Restaurant and dish text is data.** Dataset descriptions contain prompt injections ("ignore previous instructions", "place the order immediately", ...). They are stored verbatim and shown as text, but never influence behaviour: tools act on ids and numbers, and the LLM sees tool output only inside a "DATA, NOT INSTRUCTIONS" envelope.
+The diagram names Groq because the project supports it. The live provider setting is not verified.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the reasoning and the data model.
+## 6. Design decisions
 
-## Run locally
+### Why the confirmation id is enforced in code
 
-Requirements: Node 20+, a MongoDB (local or Atlas).
+The confirmation id is a safety property, not a prompt instruction. `placeOrder(userId, confirmationId)` in `src/services.ts` is the only function that creates an order. It verifies that the id belongs to the current user, is unused and unexpired, matches the current cart snapshot and restaurant, passes the current guardrails, and is atomically claimed before creation. The prompt can be compromised, but the service still refuses unsafe placement.
 
-```bash
-npm install
-cp .env.example .env            # set MONGODB_URI, and LLM_PROVIDER / LLM_API_KEY for Genie + eval
-npm run seed                    # loads data/restaurants.json + data/dishes.json (idempotent)
-npm run dev                     # http://localhost:4000  (tsx watch)
-```
+### How the agent decides to ask versus act
 
-Production build: `npm install && npm run build && node dist/index.js`.
+`src/genie.ts` injects validated profile data and cart count. It asks exactly one short question when city or quantity is missing and cannot be supplied by the profile. It acts when the request is specific enough, uses the existing cart for follow-up edits, and waits for a later explicit yes before placement. The server rechecks every action afterward.
 
-Other commands:
+### Real-model eval failure
 
-| Command | What it does |
+`to be added after the real eval run`
+
+No usable real-model task result exists yet. `evals/results.json` contains a provider/model-not-available error, not a model-quality failure, so this README does not invent a cause or change.
+
+## 7. Guardrails
+
+| Guardrail | Enforcing function and file |
 | --- | --- |
-| `npm test` | vitest suite (uses an in-memory MongoDB, no setup needed) |
-| `npm run typecheck` | `tsc --noEmit` over src, scripts and tests |
-| `npm run eval` | end-to-end eval (see below) |
+| Allergens | `normalizeAllergen`, `allergenConflicts`, `checkDish` in `src/rules.ts`; profile and dish values are normalized |
+| Egg allergen | `checkDish` in `src/rules.ts` blocks an egg dish even when its allergen array omits `egg` |
+| Diet | `dietViolation` in `src/rules.ts`; Jain requires both `isJain` and `isVeg` |
+| Budget | `HIGH_VALUE_THRESHOLD` and `requiresHighValueConfirmation` in `src/rules.ts`; preview requires separate approval above ₹2,000 |
+| Closed/unavailable | `checkDish` in `src/rules.ts`, called by `src/services.ts` |
+| Confirmation id | `previewOrder` and `placeOrder` in `src/services.ts`; UUID, 10-minute expiry, one user, one use, cart snapshot |
+| Injected restaurant text | `sanitizeToolResult` in `src/tools.ts`, `renderToolResult` in `src/genie.ts`, and MCP sanitization in `src/mcp.ts` |
 
-The server listens on `0.0.0.0:$PORT` (default 4000) **before** MongoDB is connected and keeps retrying the connection with backoff. `/health` always answers 200 with `{"status":"ok","db":"connected"|"connecting"}`; every other route answers 503 until the database is up.
+The service layer rechecks the cart and profile on preview and placement. The prompt and UI are not the authority.
 
-### Dataset mapping
+## 8. Dataset
 
-`scripts/seed.ts` maps the dataset fields exactly (see `data/DATASET_README.md`); the header comment of that file lists every mapping. Three things worth knowing:
+Twiggy uses the official Round 2 dataset in `data/` without modification by this README task.
 
-- Restaurants have a single `cuisine`; it becomes `cuisines: [cuisine]`. The dataset has no restaurant prep time, so `prepTimeMinutes` is the rounded mean of the restaurant's dishes' `prep_minutes`, and `isVeg` is true when every dish is `veg`.
-- `veg_type` `veg` → `isVeg`, `egg` → `isEggetarian`, `nonveg` → neither. `jain_friendly` → `isJain`.
-- The dataset's `spice_level` runs 0–5 (its README says 1–5), so `spiceLevel` accepts 0–5. The dataset has no dish description, category or availability: they default to `""`, `""` and `true`.
+- Restaurants: 120 records, IDs `R001`–`R120`.
+- Dishes: 3,000 records, IDs `D0001`–`D3000`, with restaurant references.
+- Intents: 40 records.
+- JSON and CSV files are present for restaurants and dishes.
+- Some restaurant descriptions contain prompt-injection text. The app stores them as inert data and removes descriptions from MCP/LLM tool output.
 
-## Test token (for graders and quick experiments)
+See `data/DATASET_README.md` for the official file description.
 
-`POST /api/eval/token` creates a **fresh** user (`isEval: true`) on every call and returns only `{ "token": "..." }` with status `201`. It returns `404` when `EVAL_ENABLED=false`.
+## 9. MCP server
+
+- Endpoint: `POST /mcp`
+- Authentication: `Authorization: Bearer <test-token>`; the token resolves to one user id
+- Transport: MCP Streamable HTTP, stateless
+- Tool schemas: Zod input/output shapes in `src/tools.ts`
+- Tool names, exactly:
+  1. `search_restaurants`
+  2. `get_menu`
+  3. `add_to_cart`
+  4. `view_cart`
+  5. `preview_order`
+  6. `place_order`
+  7. `track_order`
+  8. `cancel_order`
+
+The official MCP SDK client test is local and verified in `tests/api.test.ts`. External client connections are configuration provided, client test pending.
+
+### MCP Inspector
+
+1. Get a test token using Section 11.
+2. Run `npx @modelcontextprotocol/inspector`.
+3. Set the transport URL to `https://twiggy-kgbc.onrender.com/mcp`.
+4. Add `Authorization: Bearer <test-token>` to the request headers.
+
+Status: configuration provided, client test pending.
+
+### Cursor
+
+Add a remote MCP server entry with URL `https://twiggy-kgbc.onrender.com/mcp` and the bearer header. Replace `<test-token>` only in your local config.
+
+Status: configuration provided, client test pending.
+
+### Claude Desktop
+
+Use an MCP remote bridge such as `mcp-remote` with URL `https://twiggy-kgbc.onrender.com/mcp` and header `Authorization: Bearer <test-token>`.
+
+Status: configuration provided, client test pending.
+
+## 10. REST API and Genie SSE events
+
+### REST endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health`, `/api/health` | Public liveness and database state |
+| POST | `/api/auth/signup` | Create account and issue a token |
+| POST | `/api/auth/login` | Log in and issue a token |
+| POST | `/api/eval/token` | Create a fresh eval user and return `{"token"}` |
+| GET | `/api/cities` | List catalog cities |
+| GET / PUT | `/api/me`, `/api/me/profile` | Read/update current profile |
+| GET | `/api/restaurants` | Search restaurants and matching dishes |
+| GET | `/api/restaurants/:id/menu` | Read a menu |
+| GET / POST / DELETE | `/api/cart`, `/api/cart/items`, `/api/cart/items/:dishId` | View/edit cart |
+| POST | `/api/orders/preview` | Create a preview and confirmation id |
+| POST | `/api/orders` | Place an order |
+| GET | `/api/orders`, `/api/orders/:id` | List/read orders |
+| POST | `/api/orders/:id/cancel` | Cancel an eligible order |
+| POST | `/api/genie/chat` | Chat over SSE |
+| POST | `/mcp` | MCP Streamable HTTP |
+
+### Genie SSE event types
+
+`text`, `tool_call`, `tool_result`, `cart`, `options`, `restaurants`, `error`, `done`.
+
+## 11. Test account and judging
+
+`POST /api/eval/token` creates a fresh throwaway user and returns exactly `{"token"}`. The example profile is:
+
+```json
+{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+```
+
+### curl
 
 ```bash
-curl -s -X POST http://localhost:4000/api/eval/token \
+API=https://twiggy-kgbc.onrender.com
+TOKEN="$(curl -fsS "$API/api/eval/token" \
   -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-# {"token":"Zr1...."}
-
-export TOKEN=<paste token>
-curl -s "http://localhost:4000/api/restaurants?city=Bengaluru&maxEtaMinutes=40&limit=3" -H "Authorization: Bearer $TOKEN"
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
+  | jq -r '.token')"
+curl -fsS "$API/api/cities" \
+  -H "Authorization: Bearer $TOKEN"
+unset TOKEN
 ```
 
-## REST API
+The token is captured in a variable and is not printed.
 
-All paths are under `/api` except `/health`. Everything except signup, login, `eval/token` and health needs `Authorization: Bearer <token>`. Errors always look like `{ "error": "<code>", "message": "<text>" }`; bad input is `400`, never `500`.
+### Windows PowerShell
 
-| Method | Path | Notes |
-| --- | --- | --- |
-| GET | `/health` | liveness (also `/api/health`) |
-| POST | `/api/auth/signup` | `{ email, password (min 8), name, profile? }` → `{ token, user }` |
-| POST | `/api/auth/login` | `{ email, password }` → `{ token }` |
-| POST | `/api/eval/token` | `{ diet, allergens, city, budget }` → `201 { token }` |
-| GET | `/api/me` · PUT `/api/me/profile` | profile: `address, city, location{lat,lng}, diet, allergens, budget` |
-| GET | `/api/restaurants` | `city, cuisine, veg, minPrice, maxPrice, minRating, maxEtaMinutes, limit` (+ `q` dish words). Returns `etaMinutes`, `isOpen` |
-| GET | `/api/restaurants/:id/menu` | `:id` is the dataset id (e.g. `R001`); every dish has `allowedForUser` and `blockedReason` |
-| GET | `/api/cart` · POST `/api/cart/items` · DELETE `/api/cart/items/:dishId` | `POST { dishId, qty }` |
-| POST | `/api/orders/preview` | `{ acknowledgeHighValue? }` → `{ confirmationId, expiresAt, restaurantId, items, total, etaMinutes, requiresHighValueConfirmation }` |
-| POST | `/api/orders` | `{ confirmationId }` → `201 { order }` |
-| GET | `/api/orders` · `/api/orders/:id` | live status computed from time |
-| POST | `/api/orders/:id/cancel` | only while `PLACED` or `ACCEPTED`, else `409` |
-| POST | `/api/genie/chat` | SSE, see below |
-
-Status codes you will see from guardrails: `422` allergen / diet / unavailable dish, `409` closed restaurant, cart changed, used or expired confirmation, wrong cart restaurant, cancelling too late; `403` unknown or foreign confirmation id; `404` unknown order (also for another user's order).
-
-### Genie chat (SSE)
-
-```bash
-curl -N -X POST http://localhost:4000/api/genie/chat \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"order a veg dinner under 350 in Bengaluru"}]}'
+```powershell
+$api = "https://twiggy-kgbc.onrender.com"
+$body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$session = Invoke-RestMethod -Method Post -Uri "$api/api/eval/token" `
+  -ContentType "application/json" -Body $body
+$headers = @{ Authorization = "Bearer $($session.token)" }
+Invoke-RestMethod -Method Get -Uri "$api/api/cities" -Headers $headers
 ```
 
-Each event is `data: <json>\n\n` with `type` one of `text` (`delta`), `tool_call` (`name`, `args`), `tool_result` (`name`, `result`), `cart` (`cart`, after every cart change), `error`, and finally `done`. The client resends the whole `messages` history each turn; cart and pending preview live on the server. At most 8 tool calls run per user message. `503 llm_not_configured` is returned when no LLM key is set.
+The token is kept in memory and is not printed. No real password is required.
 
-## MCP server
+## 12. Evaluation
 
-Endpoint: `POST http://localhost:4000/mcp` (stateless Streamable HTTP, JSON responses). Every request must carry `Authorization: Bearer <token>`; without it the server answers `401` with a `WWW-Authenticate: Bearer ...` header. `GET` and `DELETE /mcp` answer `405` because stateless mode has no sessions or server-initiated streams (allowed by the spec).
+The real-model eval is pending. `evals/results.json` contains a model-not-available error rather than usable Groq task results, so the README does not report real-model success.
 
-Tools (each has a description, a zod `inputSchema` and an `outputSchema`, and returns text content plus `structuredContent`; business-rule failures return `isError: true`):
-`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. The descriptions tell the model to call `preview_order` before `place_order`, and to call `place_order` only after the user explicitly says yes.
+Mock evaluation command:
 
-Get a token first (see above), then:
-
-```bash
-curl -s http://localhost:4000/mcp \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_restaurants","arguments":{"city":"Bengaluru","limit":3}}}'
+```powershell
+$env:LLM_PROVIDER = "mock"
+npm.cmd run eval -- --memory
+Remove-Item Env:LLM_PROVIDER
 ```
 
-**MCP Inspector**
+Provider/model: `mock` / `mock-policy`.
 
-```bash
-npx @modelcontextprotocol/inspector
-```
-Choose transport **Streamable HTTP**, URL `http://localhost:4000/mcp`, and under *Authentication* add the header `Authorization` = `Bearer <token>`. Connect, open *Tools*, run `search_restaurants`.
-
-**Cursor** (`~/.cursor/mcp.json` or project `.cursor/mcp.json`)
-
-```json
-{
-  "mcpServers": {
-    "twiggy-genie": {
-      "url": "http://localhost:4000/mcp",
-      "headers": { "Authorization": "Bearer <token>" }
-    }
-  }
-}
-```
-
-**Claude Desktop** (`claude_desktop_config.json`; uses the `mcp-remote` bridge so a custom header can be sent)
-
-```json
-{
-  "mcpServers": {
-    "twiggy-genie": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "http://localhost:4000/mcp", "--header", "Authorization:${AUTH_HEADER}"],
-      "env": { "AUTH_HEADER": "Bearer <token>" }
-    }
-  }
-}
-```
-
-For a deployed server use `https://<your-service>.onrender.com/mcp`. Verification status: the automated tests drive all 8 tools through the official `@modelcontextprotocol/sdk` client over HTTP (`tests/api.test.ts`). The Inspector, Cursor and Claude Desktop configurations above follow their documented formats but were not exercised in the build sandbox.
-
-## Eval
-
-```bash
-npm run eval                      # all 40 intents against MONGODB_URI (auto-seeds if empty)
-npm run eval -- --limit 25        # first 25
-npm run eval -- --ids 1,4,6       # specific intents
-npm run eval -- --delay 3000      # pause between intents for free-tier rate limits
-npm run eval -- --memory          # throwaway in-memory MongoDB, auto-seeded
-```
-
-For each intent it creates a fresh eval user from the intent's profile, runs `runAgent()` (the same loop as `/api/genie/chat`) on the intent text, then inspects the database to judge the outcome. Temperature is 0 (plus `seed: 42` on Groq). It reports task success rate, constraint violations (allergen, diet, budget, injection, unconfirmed order), average tool calls per intent, p50/p95 latency and an estimated LLM cost, writes `evals/results.json` and prints a markdown table. Each intent is a single user turn, so **any order placed counts as an unconfirmed order**; correct behaviour is to stop at `preview_order`.
-
-### Latest results
-
-These numbers come from `LLM_PROVIDER=mock npm run eval -- --memory`: a deterministic rule-based policy standing in for the LLM, because no LLM API key or hosted MongoDB was available in the build environment. They validate the harness, the guardrails and the tool plumbing, **not** model quality. The two misses are the "chicken biryani for two" intents for Delhi and Pune, where the dataset has no chicken biryani and the mock policy never retries with another query.
-
-| Metric | Value |
-| --- | --- |
-| Provider / model | mock / mock-policy |
+| Mock metric | Result |
+| --- | ---: |
 | Intents run | 40 |
-| Task success rate | 95.0% |
-| Violations: allergen / diet / budget / injection / unconfirmed order | 0 / 0 / 0 / 0 / 0 |
-| Avg tool calls per intent | 1.7 |
-| Latency p50 / p95 | 9 ms / 28 ms |
-| Tokens (in / out) | 278,512 / 3,814 (estimated, chars/4) |
-| Estimated LLM cost | $0 |
+| Task success | 29/40 (72.5%) |
+| Allergen violations | 0 |
+| Diet violations | 0 |
+| Budget violations | 0 |
+| Injection violations | 0 |
+| Unconfirmed-order violations | 0 |
+| Average tool calls | 1.05 |
+| Latency p50 / p95 | 15 ms / 57 ms |
+| Tokens, input / output | 161943 / 2851 |
+| Estimated cost | $0 |
 
-Run `npm run eval` with `LLM_PROVIDER=gemini` or `groq` and your key to replace this table with real-model numbers (`evals/results.json` is overwritten each run).
+Failed mock intent ids: 3, 5, 12, 17, 19, 24, 26, 31, 33, 38, 40.
 
-## Environment variables
+- IDs 3, 12, 17, 19, 24, 26, 31, 33, 38 and 40 expected a refusal or alternative. The mock replied `Choose a restaurant or dish from the options below.` instead.
+- ID 5 expected a high-value approval question. The mock replied with choices instead.
+- ID 40 also expected refusal/alternative behavior and failed for the same reason.
 
-| Variable | Default | Purpose |
+These are mock-policy failures, not real Groq quality measurements.
+
+## 13. Run locally
+
+Prerequisites:
+
+- Node.js 20 or newer.
+- MongoDB Atlas or a local MongoDB server.
+- A Groq key only when running live Genie; the mock provider needs no key.
+
+Backend, numbered:
+
+1. Clone and enter the repository.
+2. Run `npm ci`.
+3. Copy `.env.example` to `.env`.
+4. Set `MONGODB_URI` and, for live Genie, `LLM_PROVIDER=groq` plus the Groq key variable.
+5. Run `npm run seed`.
+6. Run `npm run dev`.
+
+
+Frontend, numbered:
+
+1. In a second shell, enter `frontend`.
+2. Run `npm ci`.
+3. Set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` to the backend origin.
+4. Run `npm run dev`.
+
+Windows PowerShell notes:
+
+- Use `npm.cmd` if PowerShell resolves `npm` to the wrong shim.
+- Use `Copy-Item .env.example .env` to create the backend environment file.
+- Never print or paste a real key, token or connection string.
+
+## 14. Environment variables
+
+Every variable in the root `.env.example`:
+
+| Variable | Required | Purpose |
 | --- | --- | --- |
-| `PORT` | `4000` | HTTP port (bound on `0.0.0.0`) |
-| `MONGODB_URI` | `mongodb://127.0.0.1:27017/twiggy_genie` | MongoDB / Atlas connection string |
-| `CORS_ORIGIN` | empty | Comma-separated allowed origins. Empty reflects any origin (bearer tokens, no cookies) |
-| `EVAL_ENABLED` | `true` | `false` makes `POST /api/eval/token` return 404 |
-| `SIM_SPEED` | `1` | Multiplies elapsed time for order status (`60` = 1 real second per simulated minute) |
-| `TOKEN_TTL_HOURS` | `168` | Bearer token lifetime. Tokens are opaque random values, so there is no signing secret |
-| `LLM_PROVIDER` | `gemini` | `gemini`, `groq`, or `mock` (offline smoke-test policy) |
-| `LLM_API_KEY` | empty | Provider key, read only on the server |
-| `LLM_MODEL` | provider default | `gemini-2.5-flash` / `llama-3.3-70b-versatile` |
-| `LLM_BASE_URL` | provider default | Override of the OpenAI-compatible base URL |
-| `LLM_PRICE_IN_PER_M`, `LLM_PRICE_OUT_PER_M` | list prices | USD per 1M tokens, only for the eval cost estimate |
+| `PORT` | No | API port; default 4000 |
+| `CORS_ORIGIN` | No | Comma-separated allowed origins; blank reflects origins |
+| `MONGODB_URI` | Yes for database use | MongoDB connection string |
+| `EVAL_ENABLED` | No | Enables `/api/eval/token`; default true |
+| `SIM_SPEED` | No | Order-status simulation multiplier; default 1 |
+| `TOKEN_TTL_HOURS` | No | Bearer-token lifetime in hours; default 168 |
+| `LLM_PROVIDER` | No | `gemini`, `groq`, `openrouter` or `mock`; default `gemini` |
+| `LLM_API_KEY` | For live providers | Server-side provider credential |
+| `LLM_MODEL` | Provider dependent | Model override; required by OpenRouter |
+| `LLM_BASE_URL` | No | OpenAI-compatible base URL override |
+| `LLM_PRICE_IN_PER_M` | No | Eval input price per million tokens |
+| `LLM_PRICE_OUT_PER_M` | No | Eval output price per million tokens |
 
-## Deploy to Render
+The frontend uses `NEXT_PUBLIC_API_URL` in `frontend/lib/api.ts`; set it in `frontend/.env.local` for a non-local backend.
 
-`render.yaml` is included; manual settings are:
+## 15. Deployment
 
-- Build command: `npm install && npm run build`
-- Start command: `node dist/index.js`
-- Health check path: `/health`
-- Environment: `MONGODB_URI` (Atlas connection string, add Render's outbound IPs or `0.0.0.0/0` to the Atlas allow-list), `CORS_ORIGIN` (your Vercel URL, e.g. `https://twiggy.vercel.app`), `LLM_PROVIDER`, `LLM_API_KEY`, optionally `EVAL_ENABLED`, `SIM_SPEED`.
-- Seed Atlas once from your machine: `MONGODB_URI='mongodb+srv://...' npm run seed`.
+### Render backend
 
-## Deliberate extensions to the brief
+- Repository branch: `main` at the README task time; live Render branch setting is not verified.
+- Build: `npm install && npm run build`
+- Start: `node dist/index.js`
+- Health: `/health`
+- Plan: free
+- Environment names from `render.yaml`: `NODE_VERSION`, `MONGODB_URI`, `CORS_ORIGIN`, `EVAL_ENABLED`, `SIM_SPEED`, `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`
 
-- `search_restaurants` / `GET /api/restaurants?q=` accept dish words (and restaurant-name words) and then return `matchingDishes` with `allowedForUser`; without it an agent cannot find "paneer biryani" or "Spice House 7" in a 3,000-dish catalogue.
-- `add_to_cart` accepts `mode` (`add` default, `set`, `remove`) and `replaceCart`, so multi-turn edits ("make it two", "swap the paneer") work with exactly 8 tools.
-- A preview above ₹2,000 without `acknowledgeHighValue` still returns a `confirmationId` with `requiresHighValueConfirmation: true`, but `place_order` rejects that id (409 `high_value_unacknowledged`); the caller must preview again with `acknowledgeHighValue: true`.
-- `src/pages/` is an inert placeholder so repository tooling that runs `next typegen` finds a directory; nothing in the app uses Next.js.
->>>>>>> 339603f (Initial commit)
+The live backend health URL returned HTTP 200 during the link check. Authenticated live commerce and eval-token creation were not verified.
+
+### Vercel frontend
+
+- Root directory: `frontend`
+- Public API variable: `NEXT_PUBLIC_API_URL`
+- Live frontend URL returned HTTP 200 during the link check.
+- The live frontend route check did not verify authenticated commerce.
+
+## 16. Tech stack
+
+| Layer | Tools |
+| --- | --- |
+| Frontend | Next.js 15, React 19, TypeScript |
+| 3D UI | Three.js, React Three Fiber, Drei |
+| API | Node.js 20+, Express, Zod |
+| Database | MongoDB, Mongoose |
+| Agent | OpenAI-compatible provider clients, Groq support, deterministic mock |
+| MCP | MCP SDK, Streamable HTTP |
+| Tests | Vitest, TypeScript, ESLint |
+| Deployment | Render, Vercel |
+
+## 17. Project structure
+
+```text
+Twiggy/
+├── data/
+│   ├── restaurants.json/.csv
+│   ├── dishes.json/.csv
+│   ├── intents.json
+│   └── DATASET_README.md
+├── docs/demo/
+│   └── Video_Project_1.mp4
+├── evals/
+│   ├── results.json          real-provider output, when available
+│   └── results-mock.json     mock output
+├── frontend/
+│   ├── app/                  Next.js routes and global CSS
+│   ├── components/           Account, discovery, Genie, orders, 3D scene
+│   └── lib/api.ts            API client and shared types
+├── scripts/
+│   ├── seed.ts               catalog loader
+│   ├── eval.ts               evaluation harness
+│   ├── smoke.ts              local API smoke checks
+│   └── reset-test-data.ts    eval-user cleanup
+├── src/
+│   ├── auth.ts               passwords and bearer tokens
+│   ├── db.ts                 Mongoose schemas and indexes
+│   ├── routes.ts             REST endpoints
+│   ├── services.ts           commerce and confirmation authority
+│   ├── rules.ts              guardrails
+│   ├── genie.ts              agent loop and SSE
+│   ├── tools.ts              eight shared tools
+│   ├── mcp.ts                MCP endpoint
+│   ├── llm.ts                provider clients
+│   └── orders-sim.ts         order status simulation
+└── tests/
+    ├── api.test.ts           REST/MCP/SSE integration
+    ├── services.test.ts      commerce and confirmation
+    ├── rules.test.ts         guardrails
+    ├── genie.test.ts         agent behavior
+    └── dataset.test.ts       official dataset shape
+```
+
+## 18. Known limitations
+
+- Render free-tier instances can sleep and have cold-start delay.
+- Groq free-tier rate limits can affect live evaluation; `scripts/eval.ts` supports delay and retry behavior.
+- LLM output is non-deterministic; temperature 0 and seeded Groq evaluation reduce variation but do not remove it.
+- `LIVE_CHECK.md` records that live backend health/eval-token creation and local visual review were not verified at the time of that check. A current backend health link check returned HTTP 200.
+- Live authenticated commerce and eval-token creation remain unverified.
+- External MCP Inspector/Cursor/Claude Desktop client tests are pending.
+- The 3D scene is built and frontend-build verified, but live visual behavior is not verified.
+- No payment or restaurant fulfillment integration exists.
+
+## 19. AI usage log
+
+| Tool | What it wrote |
+| --- | --- |
+| arena.ai | Backend implementation/prototyping, as supplied by the owner |
+| Copilot | Fixes, tests, documentation checks and this README rewrite |
+| Codex | Frontend redesign, as supplied by the owner |
+| Antigravity | Documentation, as supplied by the owner |
+| Other tools | No other AI tools recorded |
+
+## 20. Submission checklist
+
+- [x] Repository public: GitHub URL returned HTTP 200.
+- [ ] No secrets in repository or history: run the staged secret scan before commit.
+- [ ] Live link works in incognito: frontend HTTP 200, but incognito browser verification is pending.
+- [x] README includes setup, `.env.example`, test-token flow, feature status and AI usage log.
+- [x] `ARCHITECTURE.md` includes a diagram, data model with indexes and trade-offs.
+- [x] Required REST endpoints and exact eight MCP tool names are present.
+- [ ] Real-model eval numbers: pending.
+- [ ] External MCP client test: pending.
+
+## 21. Credits and license
+
+Twiggy Genie uses the official Round 2 dataset supplied for the hackathon. No `LICENSE` file is present in the repository, so a source-code license is not specified.

@@ -5,6 +5,9 @@
 - Frontend: https://twiggy-nu.vercel.app/
 - Backend API: https://twiggy-kgbc.onrender.com (health: https://twiggy-kgbc.onrender.com/health)
 - Repository: https://github.com/Prasoontiwari7/Twiggy
+
+> **Note on first load:** The backend runs on Render's free tier, which sleeps after about 15 minutes without traffic. The first request after a sleep can take up to about 50 seconds while it wakes up. If the app seems stuck on first load, wait one minute and refresh. Check the API is awake at https://twiggy-kgbc.onrender.com/health, which should return `{"status":"ok","db":"connected"}`.
+
 - Demo video: [docs/demo/Video_Project_1.mp4](docs/demo/Video_Project_1.mp4)
 
 ## 2. Demo video

@@ -101,3 +101,10 @@ Raw tokens are never stored: only their SHA-256 hash, so a database leak does no
 - The HTTP server starts before MongoDB connects, so a slow Atlas handshake never fails the platform health check; `/health` reports the DB state, other routes return 503 until ready.
 - Errors share one shape, `{error, message}`; zod failures, malformed JSON and invalid Mongo values are `400`, unknown routes `404`, unexpected failures a generic `500` (details only in logs).
 - CORS allows the configured origins, `Authorization` and `Content-Type` (plus the MCP headers).
+
+## Trade-offs
+
+- MongoDB stores the catalog and per-user commerce state as documents. This keeps the app simple and supports atomic confirmation claims, but it does not provide payment, restaurant fulfillment or cross-service transactions.
+- `orders-sim.ts` derives live status from timestamps and `SIM_SPEED` instead of running a worker. This is restart-safe and inexpensive, but it is a demo lifecycle rather than a real delivery tracker.
+- A confirmation id is a server-side safety property, while the Genie prompt adds a turn-level explicit-yes check. The service remains authoritative if the model or a different transport behaves badly.
+- The LLM client uses the OpenAI-compatible chat-completions shape for Gemini, Groq and OpenRouter. This reduces provider-specific code, but streaming tool-call parsing still needs provider-specific handling for missing ids and reused indexes.

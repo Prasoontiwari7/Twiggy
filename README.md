@@ -212,7 +212,6 @@ Run `npm run eval` with `LLM_PROVIDER=gemini` or `groq` and your key to replace 
 - Start command: `node dist/index.js`
 - Health check path: `/health`
 - Environment: `MONGODB_URI` (Atlas connection string, add Render's outbound IPs or `0.0.0.0/0` to the Atlas allow-list), `CORS_ORIGIN` (your Vercel URL, e.g. `https://twiggy.vercel.app`), `LLM_PROVIDER`, `LLM_API_KEY`, optionally `EVAL_ENABLED`, `SIM_SPEED`.
-- Seed Atlas once from your machine: `MONGODB_URI='mongodb+srv://...' npm run seed`.
 
 ## Deliberate extensions to the brief
 
